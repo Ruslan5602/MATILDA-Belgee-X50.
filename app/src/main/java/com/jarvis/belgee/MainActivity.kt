@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -21,6 +23,7 @@ import org.vosk.android.SpeechService
 import org.vosk.android.RecognitionListener
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 
@@ -32,11 +35,14 @@ class MainActivity : Activity(), RecognitionListener {
     private var model: Model? = null
     private var recognizer: Recognizer? = null
     private var speechService: SpeechService? = null
+    private var tts: TextToSpeech? = null
+
+    private var modelLoading = false
+    private var ttsReady = false
+    private var isSpeaking = false
 
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-
-    private var modelLoading = false
 
     companion object {
         private const val MICROPHONE_REQUEST_CODE = 1001
@@ -70,7 +76,7 @@ class MainActivity : Activity(), RecognitionListener {
             setTextColor(Color.rgb(0, 210, 190))
             gravity = Gravity.CENTER
             setPadding(0, 24, 0, 24)
-            text = "Гибридный автомобильный помощник\n\nВыбери русскую голосовую модель"
+            text = "Запуск голосовой системы..."
         }
 
         resultText = TextView(this).apply {
@@ -83,22 +89,23 @@ class MainActivity : Activity(), RecognitionListener {
 
         val chooseModelButton = Button(this).apply {
             text = "ВЫБРАТЬ ZIP-МОДЕЛЬ VOSK"
-            setOnClickListener {
-                chooseModelFile()
-            }
+            setOnClickListener { chooseModelFile() }
         }
 
         val startButton = Button(this).apply {
             text = "НАЧАТЬ РАСПОЗНАВАНИЕ"
-            setOnClickListener {
-                startRecognition()
-            }
+            setOnClickListener { startRecognition() }
         }
 
         val stopButton = Button(this).apply {
             text = "ОСТАНОВИТЬ"
+            setOnClickListener { stopRecognition() }
+        }
+
+        val testVoiceButton = Button(this).apply {
+            text = "ПРОВЕРИТЬ ГОЛОС"
             setOnClickListener {
-                stopRecognition()
+                speak("Привет! Я Матильда. Голосовая система работает.")
             }
         }
 
@@ -108,10 +115,117 @@ class MainActivity : Activity(), RecognitionListener {
         layout.addView(chooseModelButton)
         layout.addView(startButton)
         layout.addView(stopButton)
+        layout.addView(testVoiceButton)
 
         setContentView(layout)
 
+        initializeTts()
         updateMicrophoneStatus()
+    }
+
+    private fun initializeTts() {
+        tts = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                val engine = tts ?: return@TextToSpeech
+
+                val languageResult = engine.setLanguage(
+                    Locale("ru", "RU")
+                )
+
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    ttsReady = false
+                    status.text =
+                        "Не установлен русский голос TTS"
+                    return@TextToSpeech
+                }
+
+                ttsReady = true
+
+                engine.setSpeechRate(1.0f)
+                engine.setPitch(1.0f)
+
+                engine.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+
+                        override fun onStart(utteranceId: String?) {
+                            isSpeaking = true
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            isSpeaking = false
+                        }
+
+                        @Deprecated("Совместимость")
+                        override fun onError(utteranceId: String?) {
+                            isSpeaking = false
+                        }
+
+                        override fun onError(
+                            utteranceId: String?,
+                            errorCode: Int
+                        ) {
+                            isSpeaking = false
+                        }
+                    }
+                )
+
+                status.text =
+                    "Голос Матильды готов\n\nМожно проверять озвучивание"
+
+            } else {
+                ttsReady = false
+                status.text = "Не удалось запустить TTS"
+            }
+        }
+    }
+
+    private fun speak(text: String) {
+        if (!ttsReady || tts == null) {
+            status.text = "Русский голос TTS пока недоступен"
+            return
+        }
+
+        isSpeaking = true
+
+        val result = tts?.speak(
+            text,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "matilda_reply"
+        )
+
+        if (result == TextToSpeech.ERROR) {
+            isSpeaking = false
+            status.text = "Ошибка воспроизведения голоса"
+        }
+    }
+
+    private fun respondToSpeech(recognizedText: String) {
+        val phrase = recognizedText.lowercase(Locale.ROOT)
+
+        val answer = when {
+            phrase.contains("привет") ->
+                "Привет! Я Матильда. Рада тебя слышать."
+
+            phrase.contains("как дела") ->
+                "Всё отлично. Я готова к работе."
+
+            phrase.contains("кто ты") ->
+                "Я Матильда, твой автомобильный голосовой помощник."
+
+            phrase.contains("спасибо") ->
+                "Всегда пожалуйста."
+
+            phrase.contains("пока") ->
+                "До встречи. Буду ждать твоих команд."
+
+            else ->
+                "Я услышала: $recognizedText"
+        }
+
+        speak(answer)
     }
 
     private fun updateMicrophoneStatus() {
@@ -119,7 +233,7 @@ class MainActivity : Activity(), RecognitionListener {
             == PackageManager.PERMISSION_GRANTED
         ) {
             status.text = if (model == null) {
-                "Микрофон доступен\n\nОжидаю установки русской модели Vosk"
+                "Микрофон доступен\n\nОжидаю русскую модель Vosk"
             } else {
                 "Русская модель загружена\n\nМатильда готова"
             }
@@ -137,7 +251,7 @@ class MainActivity : Activity(), RecognitionListener {
         startActivityForResult(intent, MODEL_FILE_REQUEST_CODE)
     }
 
-    @Deprecated("Используется для совместимости с Android 9")
+    @Deprecated("Совместимость с Android 9")
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
@@ -148,8 +262,7 @@ class MainActivity : Activity(), RecognitionListener {
         if (requestCode == MODEL_FILE_REQUEST_CODE &&
             resultCode == RESULT_OK
         ) {
-            val uri = data?.data ?: return
-            installModel(uri)
+            data?.data?.let { installModel(it) }
         }
     }
 
@@ -157,7 +270,7 @@ class MainActivity : Activity(), RecognitionListener {
         if (modelLoading) return
 
         modelLoading = true
-        status.text = "Установка голосовой модели...\n\nНе закрывай приложение"
+        status.text = "Установка голосовой модели..."
 
         executor.execute {
             try {
@@ -165,7 +278,7 @@ class MainActivity : Activity(), RecognitionListener {
 
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) {
-                        "Не удалось открыть ZIP-файл"
+                        "Не удалось открыть ZIP"
                     }
 
                     FileOutputStream(zipFile).use { output ->
@@ -184,8 +297,8 @@ class MainActivity : Activity(), RecognitionListener {
 
                     while (entry != null) {
                         val outputFile = File(extractDir, entry.name)
-                        val rootPath = extractDir.canonicalPath +
-                                File.separator
+                        val rootPath =
+                            extractDir.canonicalPath + File.separator
 
                         require(
                             outputFile.canonicalPath.startsWith(rootPath)
@@ -200,17 +313,17 @@ class MainActivity : Activity(), RecognitionListener {
 
                             FileOutputStream(outputFile).use { output ->
                                 val buffer = ByteArray(8192)
-                                var count: Int
 
-                                while (zip.read(buffer).also {
-                                    count = it
-                                } != -1) {
+                                while (true) {
+                                    val count = zip.read(buffer)
+                                    if (count == -1) break
+
                                     totalSize += count
 
                                     require(
                                         totalSize <= MAX_UNPACKED_SIZE
                                     ) {
-                                        "Размер распакованной модели слишком большой"
+                                        "Размер модели слишком большой"
                                     }
 
                                     output.write(buffer, 0, count)
@@ -225,23 +338,21 @@ class MainActivity : Activity(), RecognitionListener {
 
                 val modelDirectory = findModelDirectory(extractDir)
                     ?: throw IllegalStateException(
-                        "В ZIP не найдена папка модели Vosk"
+                        "Папка модели Vosk не найдена"
                     )
 
                 val loadedModel = Model(
                     modelDirectory.absolutePath
                 )
 
+                zipFile.delete()
+
                 handler.post {
                     model = loadedModel
                     modelLoading = false
-                    status.text =
-                        "Русская модель Vosk успешно загружена"
-                    resultText.text =
-                        "Можно начинать распознавание речи"
+                    status.text = "Русская модель Vosk загружена"
+                    resultText.text = "Матильда готова слушать"
                 }
-
-                zipFile.delete()
 
             } catch (e: Exception) {
                 handler.post {
@@ -287,7 +398,13 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun startRecognition() {
         if (model == null) {
-            status.text = "Сначала выбери ZIP-файл русской модели Vosk"
+            status.text = "Сначала установи модель Vosk"
+            return
+        }
+
+        if (!ttsReady) {
+            status.text =
+                "Ожидаю готовности русского голоса TTS"
             return
         }
 
@@ -332,7 +449,7 @@ class MainActivity : Activity(), RecognitionListener {
             recognizer = null
 
             status.text =
-                "Не удалось запустить микрофон:\n${e.message}"
+                "Ошибка запуска:\n${e.message}"
         }
     }
 
@@ -358,7 +475,9 @@ class MainActivity : Activity(), RecognitionListener {
         val text = extractText(hypothesis, "partial")
 
         if (text.isNotBlank()) {
-            resultText.text = text
+            runOnUiThread {
+                resultText.text = text
+            }
         }
     }
 
@@ -366,7 +485,13 @@ class MainActivity : Activity(), RecognitionListener {
         val text = extractText(hypothesis, "text")
 
         if (text.isNotBlank()) {
-            resultText.text = text
+            runOnUiThread {
+                resultText.text = text
+
+                if (!isSpeaking) {
+                    respondToSpeech(text)
+                }
+            }
         }
     }
 
@@ -374,17 +499,24 @@ class MainActivity : Activity(), RecognitionListener {
         val text = extractText(hypothesis, "text")
 
         if (text.isNotBlank()) {
-            resultText.text = text
+            runOnUiThread {
+                resultText.text = text
+            }
         }
     }
 
     override fun onError(exception: Exception) {
-        status.text = "Ошибка распознавания:\n${exception.message}"
-        stopRecognition()
+        handler.post {
+            status.text =
+                "Ошибка распознавания:\n${exception.message}"
+            stopRecognition()
+        }
     }
 
     override fun onTimeout() {
-        status.text = "Ожидание речи завершено"
+        handler.post {
+            status.text = "Ожидание речи завершено"
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -418,6 +550,10 @@ class MainActivity : Activity(), RecognitionListener {
 
         model?.close()
         model = null
+
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
 
         executor.shutdownNow()
 
