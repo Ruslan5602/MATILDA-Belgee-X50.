@@ -3,6 +3,7 @@ package com.jarvis.belgee
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -12,11 +13,14 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -24,6 +28,8 @@ import org.vosk.android.SpeechService
 import org.vosk.android.RecognitionListener
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
@@ -55,8 +61,25 @@ class MainActivity : Activity(), RecognitionListener {
     @Volatile
     private var handlingResult = false
 
+    @Volatile
+    private var aiRequestInProgress = false
+
     private val executor = Executors.newSingleThreadExecutor()
+    private val aiExecutor = Executors.newSingleThreadExecutor()
+
     private val handler = Handler(Looper.getMainLooper())
+
+    private val preferences by lazy {
+        getSharedPreferences("matilda_settings", MODE_PRIVATE)
+    }
+
+    private data class ChatMessage(
+        val role: String,
+        val content: String
+    )
+
+    private val conversationHistory =
+        mutableListOf<ChatMessage>()
 
     companion object {
         private const val TAG = "MATILDA"
@@ -65,8 +88,15 @@ class MainActivity : Activity(), RecognitionListener {
         private const val MODEL_FILE_REQUEST_CODE = 1002
 
         private const val SAMPLE_RATE = 16000.0f
+
         private const val MAX_UNPACKED_SIZE =
             500L * 1024L * 1024L
+
+        private const val GROQ_URL =
+            "https://api.groq.com/openai/v1/chat/completions"
+
+        private const val GROQ_MODEL =
+            "openai/gpt-oss-20b"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,9 +159,14 @@ class MainActivity : Activity(), RecognitionListener {
         val testVoiceButton = Button(this).apply {
             text = "ПРОВЕРИТЬ ГОЛОС"
             setOnClickListener {
-                speak(
-                    "Привет! Я Матильда. Голосовая система работает."
-                )
+                speak("Привет! Я Матильда. Голосовая система работает.")
+            }
+        }
+
+        val settingsButton = Button(this).apply {
+            text = "НАСТРОЙКИ ОНЛАЙН-ИИ"
+            setOnClickListener {
+                showAISettings()
             }
         }
 
@@ -142,28 +177,97 @@ class MainActivity : Activity(), RecognitionListener {
         layout.addView(startButton)
         layout.addView(stopButton)
         layout.addView(testVoiceButton)
+        layout.addView(settingsButton)
 
         setContentView(layout)
 
         initializeTts()
         updateMicrophoneStatus()
-
-        // Автоматически ищем ранее установленную модель.
         restoreSavedModel()
     }
 
-    // Восстановление модели при запуске приложения.
+    // НАСТРОЙКИ GROQ
+
+    private fun showAISettings() {
+
+        val input = EditText(this).apply {
+            hint = "Вставь API-ключ Groq"
+            inputType =
+                InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setText(getGroqApiKey())
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 10, 40, 10)
+            addView(input)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Настройки Матильды")
+            .setMessage(
+                "Введи API-ключ Groq. " +
+                "Ключ будет сохранён на этом устройстве."
+            )
+            .setView(container)
+            .setPositiveButton("СОХРАНИТЬ") { _, _ ->
+
+                val key = input.text.toString().trim()
+
+                if (key.isNotEmpty()) {
+
+                    preferences.edit()
+                        .putString("groq_api_key", key)
+                        .apply()
+
+                    synchronized(conversationHistory) {
+                        conversationHistory.clear()
+                    }
+
+                    status.text = "Ключ Groq сохранён"
+                    resultText.text =
+                        "Онлайн-ИИ Матильды настроен"
+
+                    speak("Ключ сохранён. Онлайн искусственный интеллект готов.")
+                } else {
+                    status.text = "Ключ не введён"
+                }
+            }
+            .setNeutralButton("УДАЛИТЬ КЛЮЧ") { _, _ ->
+
+                preferences.edit()
+                    .remove("groq_api_key")
+                    .apply()
+
+                synchronized(conversationHistory) {
+                    conversationHistory.clear()
+                }
+
+                status.text = "Ключ удалён"
+                resultText.text = "Онлайн-ИИ отключён"
+            }
+            .setNegativeButton("ОТМЕНА", null)
+            .show()
+    }
+
+    private fun getGroqApiKey(): String {
+        return preferences.getString(
+            "groq_api_key",
+            ""
+        ) ?: ""
+    }
+
+    // ВОССТАНОВЛЕНИЕ VOSK
+
     private fun restoreSavedModel() {
 
-        val extractDir = File(
-            filesDir,
-            "vosk_extract"
-        )
+        val extractDir = File(filesDir, "vosk_extract")
 
         if (!extractDir.exists()) {
             status.text =
                 "Микрофон доступен\n\nВыбери ZIP-модель Vosk"
-
             return
         }
 
@@ -205,25 +309,15 @@ class MainActivity : Activity(), RecognitionListener {
                     status.text = "Модель Vosk восстановлена"
                     resultText.text =
                         "Матильда готова. ZIP повторно выбирать не нужно."
-
-                    Log.d(
-                        TAG,
-                        "Сохранённая модель успешно восстановлена"
-                    )
                 }
 
             } catch (e: Exception) {
 
                 restoredModel?.close()
 
-                Log.e(
-                    TAG,
-                    "Ошибка восстановления модели",
-                    e
-                )
+                Log.e(TAG, "Ошибка восстановления модели", e)
 
                 handler.post {
-
                     modelLoading = false
 
                     if (!isFinishing && !isDestroyed) {
@@ -234,6 +328,8 @@ class MainActivity : Activity(), RecognitionListener {
             }
         }
     }
+
+    // РУССКИЙ ГОЛОС
 
     private fun initializeTts() {
 
@@ -248,10 +344,8 @@ class MainActivity : Activity(), RecognitionListener {
                 )
 
                 if (
-                    languageResult ==
-                    TextToSpeech.LANG_MISSING_DATA ||
-                    languageResult ==
-                    TextToSpeech.LANG_NOT_SUPPORTED
+                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {
                     ttsReady = false
                     status.text = "Не установлен русский голос TTS"
@@ -266,24 +360,18 @@ class MainActivity : Activity(), RecognitionListener {
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
 
-                        override fun onStart(
-                            utteranceId: String?
-                        ) {
+                        override fun onStart(utteranceId: String?) {
                             isSpeaking = true
                         }
 
-                        override fun onDone(
-                            utteranceId: String?
-                        ) {
+                        override fun onDone(utteranceId: String?) {
                             handler.post {
                                 finishSpeech()
                             }
                         }
 
                         @Deprecated("Совместимость")
-                        override fun onError(
-                            utteranceId: String?
-                        ) {
+                        override fun onError(utteranceId: String?) {
                             finishSpeechWithError()
                         }
 
@@ -291,11 +379,7 @@ class MainActivity : Activity(), RecognitionListener {
                             utteranceId: String?,
                             errorCode: Int
                         ) {
-                            Log.e(
-                                TAG,
-                                "Ошибка TTS: $errorCode"
-                            )
-
+                            Log.e(TAG, "Ошибка TTS: $errorCode")
                             finishSpeechWithError()
                         }
                     }
@@ -355,7 +439,8 @@ class MainActivity : Activity(), RecognitionListener {
             return
         }
 
-        resumeAfterSpeech = speechService != null
+        resumeAfterSpeech =
+            resumeAfterSpeech || speechService != null
 
         releaseRecognizer()
 
@@ -376,7 +461,14 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
+    // ОБРАБОТКА РЕЧИ
+
     private fun respondToSpeech(recognizedText: String) {
+
+        if (getGroqApiKey().isNotBlank()) {
+            askOnlineAI(recognizedText)
+            return
+        }
 
         val phrase = recognizedText.lowercase(Locale.ROOT)
 
@@ -398,11 +490,223 @@ class MainActivity : Activity(), RecognitionListener {
                 "До встречи. Буду ждать твоих команд."
 
             else ->
-                "Я услышала: $recognizedText"
+                "Я услышала: $recognizedText. " +
+                "Для обычного разговора настрой онлайн-ИИ."
         }
 
         speak(answer)
     }
+
+    // ОНЛАЙН-ИИ GROQ
+
+    private fun askOnlineAI(userText: String) {
+
+        val apiKey = getGroqApiKey()
+
+        if (apiKey.isBlank()) {
+            speak("Сначала добавь ключ Groq в настройках.")
+            return
+        }
+
+        if (aiRequestInProgress) {
+            status.text = "Подожди, я ещё отвечаю"
+            return
+        }
+
+        aiRequestInProgress = true
+        resumeAfterSpeech = true
+
+        releaseRecognizer()
+
+        status.text = "Матильда думает..."
+        resultText.text = userText
+
+        val historySnapshot =
+            synchronized(conversationHistory) {
+                conversationHistory.toList()
+            }
+
+        aiExecutor.execute {
+
+            var answer: String? = null
+            var errorMessage: String? = null
+
+            var connection: HttpURLConnection? = null
+
+            try {
+
+                val messages = JSONArray()
+
+                messages.put(
+                    JSONObject()
+                        .put("role", "system")
+                        .put(
+                            "content",
+                            "Ты Матильда — дружелюбный русскоязычный " +
+                            "голосовой помощник автомобиля Belgee X50. " +
+                            "Отвечай естественно, понятно и по существу. " +
+                            "Говори по-русски. Предпочитай короткие ответы, " +
+                            "удобные для прослушивания за рулём. " +
+                            "Не утверждай, что выполнила автомобильную " +
+                            "команду, если фактически не управляла автомобилем."
+                        )
+                )
+
+                historySnapshot.forEach { message ->
+
+                    messages.put(
+                        JSONObject()
+                            .put("role", message.role)
+                            .put("content", message.content)
+                    )
+                }
+
+                messages.put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", userText)
+                )
+
+                val requestBody = JSONObject()
+                    .put("model", GROQ_MODEL)
+                    .put("messages", messages)
+                    .put("temperature", 0.7)
+                    .put("max_completion_tokens", 512)
+
+                connection =
+                    URL(GROQ_URL).openConnection()
+                        as HttpURLConnection
+
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 45000
+                connection.doOutput = true
+
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $apiKey"
+                )
+
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json; charset=UTF-8"
+                )
+
+                connection.outputStream.use { output ->
+
+                    output.write(
+                        requestBody.toString()
+                            .toByteArray(Charsets.UTF_8)
+                    )
+                }
+
+                val responseCode = connection.responseCode
+
+                val responseStream =
+                    if (responseCode in 200..299) {
+                        connection.inputStream
+                    } else {
+                        connection.errorStream
+                    }
+
+                val responseText =
+                    responseStream?.bufferedReader()?.use {
+                        it.readText()
+                    } ?: ""
+
+                if (responseCode !in 200..299) {
+
+                    val apiError = try {
+                        JSONObject(responseText)
+                            .optJSONObject("error")
+                            ?.optString("message")
+                    } catch (_: Exception) {
+                        null
+                    }
+
+                    throw IllegalStateException(
+                        apiError?.takeIf { it.isNotBlank() }
+                            ?: "Ошибка Groq: HTTP $responseCode"
+                    )
+                }
+
+                val responseJson = JSONObject(responseText)
+
+                answer = responseJson
+                    .getJSONArray("choices")
+                    .getJSONObject(0)
+                    .getJSONObject("message")
+                    .optString("content", "")
+                    .trim()
+
+                if (answer.isNullOrBlank()) {
+                    throw IllegalStateException(
+                        "ИИ вернул пустой ответ"
+                    )
+                }
+
+            } catch (e: Exception) {
+
+                Log.e(TAG, "Ошибка онлайн-ИИ", e)
+
+                errorMessage = when (e) {
+                    is java.net.UnknownHostException ->
+                        "Нет подключения к интернету."
+
+                    is java.net.SocketTimeoutException ->
+                        "Сервер долго не отвечает."
+
+                    else ->
+                        e.message ?: "Неизвестная ошибка подключения."
+                }
+
+            } finally {
+                connection?.disconnect()
+            }
+
+            handler.post {
+
+                aiRequestInProgress = false
+
+                if (isFinishing || isDestroyed) return@post
+
+                if (answer != null) {
+
+                    synchronized(conversationHistory) {
+
+                        conversationHistory.add(
+                            ChatMessage("user", userText)
+                        )
+
+                        conversationHistory.add(
+                            ChatMessage("assistant", answer!!)
+                        )
+
+                        while (conversationHistory.size > 12) {
+                            conversationHistory.removeAt(0)
+                        }
+                    }
+
+                    resultText.text = answer
+                    speak(answer!!)
+
+                } else {
+
+                    status.text = "Онлайн-ИИ недоступен"
+
+                    resultText.text =
+                        errorMessage ?: "Ошибка подключения"
+
+                    speak(
+                        "Не удалось получить ответ от онлайн-сервиса. " +
+                        (errorMessage ?: "Проверь интернет.")
+                    )
+                }
+            }
+        }
+    }
+
+    // МИКРОФОН
 
     private fun updateMicrophoneStatus() {
 
@@ -440,11 +744,7 @@ class MainActivity : Activity(), RecognitionListener {
         resultCode: Int,
         data: Intent?
     ) {
-        super.onActivityResult(
-            requestCode,
-            resultCode,
-            data
-        )
+        super.onActivityResult(requestCode, resultCode, data)
 
         if (
             requestCode == MODEL_FILE_REQUEST_CODE &&
@@ -456,11 +756,12 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
+    // УСТАНОВКА VOSK
+
     private fun installModel(uri: Uri) {
 
         if (modelLoading) return
 
-        // Закрываем старое распознавание и модель.
         resumeAfterSpeech = false
         releaseRecognizer()
 
@@ -481,10 +782,7 @@ class MainActivity : Activity(), RecognitionListener {
 
             try {
 
-                val zipFile = File(
-                    cacheDir,
-                    "vosk-model.zip"
-                )
+                val zipFile = File(cacheDir, "vosk-model.zip")
 
                 contentResolver.openInputStream(uri).use { input ->
 
@@ -525,9 +823,7 @@ class MainActivity : Activity(), RecognitionListener {
                             File.separator
 
                         require(
-                            outputFile.canonicalPath.startsWith(
-                                rootPath
-                            )
+                            outputFile.canonicalPath.startsWith(rootPath)
                         ) {
                             "Недопустимый путь внутри ZIP"
                         }
@@ -558,11 +854,7 @@ class MainActivity : Activity(), RecognitionListener {
                                         "Размер модели слишком большой"
                                     }
 
-                                    output.write(
-                                        buffer,
-                                        0,
-                                        count
-                                    )
+                                    output.write(buffer, 0, count)
                                 }
                             }
                         }
@@ -600,22 +892,13 @@ class MainActivity : Activity(), RecognitionListener {
 
                     status.text = "Русская модель Vosk загружена"
                     resultText.text = "Матильда готова слушать"
-
-                    Log.d(
-                        TAG,
-                        "Модель установлена и сохранена"
-                    )
                 }
 
             } catch (e: Exception) {
 
                 loadedModel?.close()
 
-                Log.e(
-                    TAG,
-                    "Ошибка установки модели",
-                    e
-                )
+                Log.e(TAG, "Ошибка установки модели", e)
 
                 handler.post {
 
@@ -645,9 +928,7 @@ class MainActivity : Activity(), RecognitionListener {
 
                 val found = findModelDirectory(child)
 
-                if (found != null) {
-                    return found
-                }
+                if (found != null) return found
             }
         }
 
@@ -670,6 +951,8 @@ class MainActivity : Activity(), RecognitionListener {
             directory.delete()
         }
     }
+
+    // УПРАВЛЕНИЕ РАСПОЗНАВАНИЕМ
 
     private fun releaseRecognizer() {
 
@@ -717,7 +1000,7 @@ class MainActivity : Activity(), RecognitionListener {
             return
         }
 
-        if (isSpeaking) return
+        if (isSpeaking || aiRequestInProgress) return
 
         if (
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
@@ -763,18 +1046,11 @@ class MainActivity : Activity(), RecognitionListener {
             status.text =
                 "Матильда слушает...\n\nГовори по-русски"
 
-            Log.d(
-                TAG,
-                "Распознавание запущено"
-            )
+            Log.d(TAG, "Распознавание запущено")
 
         } catch (e: Exception) {
 
-            Log.e(
-                TAG,
-                "Ошибка запуска распознавания",
-                e
-            )
+            Log.e(TAG, "Ошибка запуска распознавания", e)
 
             releaseRecognizer()
 
@@ -783,8 +1059,7 @@ class MainActivity : Activity(), RecognitionListener {
             } catch (_: Exception) {
             }
 
-            status.text =
-                "Ошибка запуска:\n${e.message}"
+            status.text = "Ошибка запуска:\n${e.message}"
         }
     }
 
@@ -806,6 +1081,8 @@ class MainActivity : Activity(), RecognitionListener {
         status.text = "Распознавание остановлено"
     }
 
+    // РЕЗУЛЬТАТЫ VOSK
+
     private fun extractText(
         json: String,
         key: String
@@ -821,10 +1098,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onPartialResult(hypothesis: String) {
 
-        val text = extractText(
-            hypothesis,
-            "partial"
-        )
+        val text = extractText(hypothesis, "partial")
 
         if (text.isNotBlank()) {
 
@@ -839,10 +1113,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onResult(hypothesis: String) {
 
-        val text = extractText(
-            hypothesis,
-            "text"
-        )
+        val text = extractText(hypothesis, "text")
 
         if (text.isBlank()) return
 
@@ -852,7 +1123,8 @@ class MainActivity : Activity(), RecognitionListener {
                 isFinishing ||
                 isDestroyed ||
                 isSpeaking ||
-                handlingResult
+                handlingResult ||
+                aiRequestInProgress
             ) {
                 return@post
             }
@@ -861,10 +1133,7 @@ class MainActivity : Activity(), RecognitionListener {
 
             resultText.text = text
 
-            Log.d(
-                TAG,
-                "Распознано: $text"
-            )
+            Log.d(TAG, "Распознано: $text")
 
             respondToSpeech(text)
         }
@@ -872,10 +1141,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onFinalResult(hypothesis: String) {
 
-        val text = extractText(
-            hypothesis,
-            "text"
-        )
+        val text = extractText(hypothesis, "text")
 
         if (text.isNotBlank()) {
 
@@ -892,11 +1158,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         handler.post {
 
-            Log.e(
-                TAG,
-                "Ошибка распознавания Vosk",
-                exception
-            )
+            Log.e(TAG, "Ошибка распознавания Vosk", exception)
 
             resumeAfterSpeech = false
             handlingResult = false
@@ -969,6 +1231,7 @@ class MainActivity : Activity(), RecognitionListener {
         model = null
 
         executor.shutdownNow()
+        aiExecutor.shutdownNow()
 
         super.onDestroy()
     }
