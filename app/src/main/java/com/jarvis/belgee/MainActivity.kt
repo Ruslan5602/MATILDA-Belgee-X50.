@@ -497,7 +497,7 @@ class MainActivity : Activity(), RecognitionListener {
         speak(answer)
     }
 
-    // ОНЛАЙН-ИИ GROQ
+    // ОНЛАЙН-ИИ GROQ С ПОДРОБНОЙ ДИАГНОСТИКОЙ
 
     private fun askOnlineAI(userText: String) {
 
@@ -530,7 +530,6 @@ class MainActivity : Activity(), RecognitionListener {
 
             var answer: String? = null
             var errorMessage: String? = null
-
             var connection: HttpURLConnection? = null
 
             try {
@@ -592,6 +591,11 @@ class MainActivity : Activity(), RecognitionListener {
                     "application/json; charset=UTF-8"
                 )
 
+                connection.setRequestProperty(
+                    "Accept",
+                    "application/json"
+                )
+
                 connection.outputStream.use { output ->
 
                     output.write(
@@ -601,6 +605,9 @@ class MainActivity : Activity(), RecognitionListener {
                 }
 
                 val responseCode = connection.responseCode
+
+                val responseMessage =
+                    connection.responseMessage ?: "Нет описания"
 
                 val responseStream =
                     if (responseCode in 200..299) {
@@ -616,18 +623,88 @@ class MainActivity : Activity(), RecognitionListener {
 
                 if (responseCode !in 200..299) {
 
-                    val apiError = try {
-                        JSONObject(responseText)
-                            .optJSONObject("error")
-                            ?.optString("message")
-                    } catch (_: Exception) {
-                        null
+                    val requestId =
+                        connection.getHeaderField("x-request-id")
+                            ?: connection.getHeaderField("request-id")
+                            ?: "не предоставлен"
+
+                    val contentType =
+                        connection.contentType ?: "не указан"
+
+                    var apiMessage: String? = null
+                    var apiType: String? = null
+                    var apiCode: String? = null
+
+                    try {
+
+                        val json = JSONObject(responseText)
+                        val error = json.optJSONObject("error")
+
+                        if (error != null) {
+
+                            apiMessage =
+                                error.optString("message")
+                                    .takeIf {
+                                        it.isNotBlank() && it != "null"
+                                    }
+
+                            apiType =
+                                error.optString("type")
+                                    .takeIf {
+                                        it.isNotBlank() && it != "null"
+                                    }
+
+                            apiCode =
+                                error.optString("code")
+                                    .takeIf {
+                                        it.isNotBlank() && it != "null"
+                                    }
+                        }
+
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Ответ ошибки не является JSON", e)
                     }
 
-                    throw IllegalStateException(
-                        apiError?.takeIf { it.isNotBlank() }
-                            ?: "Ошибка Groq: HTTP $responseCode"
-                    )
+                    val details = buildString {
+
+                        append("ОШИБКА GROQ\n\n")
+
+                        append("HTTP: ")
+                        append(responseCode)
+                        append(" ")
+                        append(responseMessage)
+
+                        append("\n\nМодель: ")
+                        append(GROQ_MODEL)
+
+                        append("\n\nСообщение API: ")
+                        append(apiMessage ?: "Не предоставлено")
+
+                        append("\n\nТип ошибки: ")
+                        append(apiType ?: "Не предоставлен")
+
+                        append("\n\nКод ошибки: ")
+                        append(apiCode ?: "Не предоставлен")
+
+                        append("\n\nRequest ID: ")
+                        append(requestId)
+
+                        append("\n\nContent-Type: ")
+                        append(contentType)
+
+                        append("\n\nПолный ответ сервера:\n")
+
+                        append(
+                            responseText.take(1500)
+                                .ifBlank {
+                                    "Пустой ответ сервера"
+                                }
+                        )
+                    }
+
+                    Log.e(TAG, details)
+
+                    throw IllegalStateException(details)
                 }
 
                 val responseJson = JSONObject(responseText)
@@ -650,6 +727,7 @@ class MainActivity : Activity(), RecognitionListener {
                 Log.e(TAG, "Ошибка онлайн-ИИ", e)
 
                 errorMessage = when (e) {
+
                     is java.net.UnknownHostException ->
                         "Нет подключения к интернету."
 
@@ -692,14 +770,14 @@ class MainActivity : Activity(), RecognitionListener {
 
                 } else {
 
-                    status.text = "Онлайн-ИИ недоступен"
+                    status.text = "Ошибка онлайн-ИИ"
 
                     resultText.text =
-                        errorMessage ?: "Ошибка подключения"
+                        errorMessage ?: "Неизвестная ошибка"
 
                     speak(
                         "Не удалось получить ответ от онлайн-сервиса. " +
-                        (errorMessage ?: "Проверь интернет.")
+                        "Подробности ошибки отображены на экране."
                     )
                 }
             }
