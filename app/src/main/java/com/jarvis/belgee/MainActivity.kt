@@ -147,9 +147,96 @@ class MainActivity : Activity(), RecognitionListener {
 
         initializeTts()
         updateMicrophoneStatus()
+
+        // Автоматически ищем ранее установленную модель.
+        restoreSavedModel()
+    }
+
+    // Восстановление модели при запуске приложения.
+    private fun restoreSavedModel() {
+
+        val extractDir = File(
+            filesDir,
+            "vosk_extract"
+        )
+
+        if (!extractDir.exists()) {
+            status.text =
+                "Микрофон доступен\n\nВыбери ZIP-модель Vosk"
+
+            return
+        }
+
+        if (modelLoading) return
+
+        modelLoading = true
+        status.text = "Восстанавливаю голосовую модель..."
+
+        executor.execute {
+
+            var restoredModel: Model? = null
+
+            try {
+
+                val modelDirectory =
+                    findModelDirectory(extractDir)
+                        ?: throw IllegalStateException(
+                            "Сохранённая модель не найдена"
+                        )
+
+                restoredModel = Model(
+                    modelDirectory.absolutePath
+                )
+
+                handler.post {
+
+                    if (isFinishing || isDestroyed) {
+                        restoredModel?.close()
+                        restoredModel = null
+                        modelLoading = false
+                        return@post
+                    }
+
+                    model = restoredModel
+                    restoredModel = null
+
+                    modelLoading = false
+
+                    status.text = "Модель Vosk восстановлена"
+                    resultText.text =
+                        "Матильда готова. ZIP повторно выбирать не нужно."
+
+                    Log.d(
+                        TAG,
+                        "Сохранённая модель успешно восстановлена"
+                    )
+                }
+
+            } catch (e: Exception) {
+
+                restoredModel?.close()
+
+                Log.e(
+                    TAG,
+                    "Ошибка восстановления модели",
+                    e
+                )
+
+                handler.post {
+
+                    modelLoading = false
+
+                    if (!isFinishing && !isDestroyed) {
+                        status.text =
+                            "Модель не восстановлена.\nВыбери ZIP повторно."
+                    }
+                }
+            }
+        }
     }
 
     private fun initializeTts() {
+
         tts = TextToSpeech(this) { result ->
 
             if (result == TextToSpeech.SUCCESS) {
@@ -208,12 +295,17 @@ class MainActivity : Activity(), RecognitionListener {
                                 TAG,
                                 "Ошибка TTS: $errorCode"
                             )
+
                             finishSpeechWithError()
                         }
                     }
                 )
 
-                status.text = "Голос Матильды готов"
+                if (model != null) {
+                    status.text = "Матильда готова"
+                } else if (!modelLoading) {
+                    status.text = "Голос готов. Ожидаю модель Vosk"
+                }
 
             } else {
                 ttsReady = false
@@ -223,6 +315,7 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun finishSpeech() {
+
         isSpeaking = false
 
         if (
@@ -243,6 +336,7 @@ class MainActivity : Activity(), RecognitionListener {
                 }
 
             }, 500)
+
         } else {
             status.text = "Матильда готова"
         }
@@ -255,15 +349,14 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun speak(text: String) {
+
         if (!ttsReady || tts == null) {
             status.text = "Русский голос TTS пока недоступен"
             return
         }
 
-        // Запоминаем, было ли активно распознавание.
         resumeAfterSpeech = speechService != null
 
-        // Останавливаем Vosk перед запуском TTS.
         releaseRecognizer()
 
         isSpeaking = true
@@ -284,9 +377,11 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun respondToSpeech(recognizedText: String) {
+
         val phrase = recognizedText.lowercase(Locale.ROOT)
 
         val answer = when {
+
             phrase.contains("привет") ->
                 "Привет! Я Матильда. Рада тебя слышать."
 
@@ -310,6 +405,7 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun updateMicrophoneStatus() {
+
         if (
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -319,12 +415,14 @@ class MainActivity : Activity(), RecognitionListener {
             } else {
                 "Русская модель загружена\n\nМатильда готова"
             }
+
         } else {
             status.text = "Необходимо разрешение микрофона"
         }
     }
 
     private fun chooseModelFile() {
+
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/zip"
@@ -359,7 +457,20 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun installModel(uri: Uri) {
+
         if (modelLoading) return
+
+        // Закрываем старое распознавание и модель.
+        resumeAfterSpeech = false
+        releaseRecognizer()
+
+        try {
+            model?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка закрытия старой модели", e)
+        }
+
+        model = null
 
         modelLoading = true
         status.text = "Установка голосовой модели..."
@@ -369,6 +480,7 @@ class MainActivity : Activity(), RecognitionListener {
             var loadedModel: Model? = null
 
             try {
+
                 val zipFile = File(
                     cacheDir,
                     "vosk-model.zip"
@@ -421,7 +533,9 @@ class MainActivity : Activity(), RecognitionListener {
                         }
 
                         if (entry.isDirectory) {
+
                             outputFile.mkdirs()
+
                         } else {
 
                             outputFile.parentFile?.mkdirs()
@@ -472,17 +586,25 @@ class MainActivity : Activity(), RecognitionListener {
 
                 handler.post {
 
-                    val oldModel = model
+                    if (isFinishing || isDestroyed) {
+                        loadedModel?.close()
+                        loadedModel = null
+                        modelLoading = false
+                        return@post
+                    }
 
                     model = loadedModel
                     loadedModel = null
-
-                    oldModel?.close()
 
                     modelLoading = false
 
                     status.text = "Русская модель Vosk загружена"
                     resultText.text = "Матильда готова слушать"
+
+                    Log.d(
+                        TAG,
+                        "Модель установлена и сохранена"
+                    )
                 }
 
             } catch (e: Exception) {
@@ -496,7 +618,9 @@ class MainActivity : Activity(), RecognitionListener {
                 )
 
                 handler.post {
+
                     modelLoading = false
+
                     status.text =
                         "Ошибка установки модели:\n${e.message}"
                 }
@@ -547,31 +671,26 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
-    // Безопасная остановка Vosk.
     private fun releaseRecognizer() {
 
         val oldService = speechService
         val oldRecognizer = recognizer
 
-        // Сразу убираем ссылки, чтобы не запустить второй экземпляр.
         speechService = null
         recognizer = null
 
-        // Сначала останавливаем поток распознавания.
         try {
             oldService?.cancel()
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка cancel Vosk", e)
         }
 
-        // Затем освобождаем AudioRecord.
         try {
             oldService?.shutdown()
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка shutdown Vosk", e)
         }
 
-        // После остановки потока закрываем Recognizer.
         try {
             oldRecognizer?.close()
         } catch (e: Exception) {
@@ -581,7 +700,14 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun startRecognition() {
 
-        if (model == null) {
+        if (modelLoading) {
+            status.text = "Подожди, модель ещё загружается"
+            return
+        }
+
+        val currentModel = model
+
+        if (currentModel == null) {
             status.text = "Сначала установи модель Vosk"
             return
         }
@@ -614,7 +740,7 @@ class MainActivity : Activity(), RecognitionListener {
             handlingResult = false
 
             newRecognizer = Recognizer(
-                model,
+                currentModel,
                 SAMPLE_RATE
             )
 
@@ -637,7 +763,10 @@ class MainActivity : Activity(), RecognitionListener {
             status.text =
                 "Матильда слушает...\n\nГовори по-русски"
 
-            Log.d(TAG, "Распознавание запущено")
+            Log.d(
+                TAG,
+                "Распознавание запущено"
+            )
 
         } catch (e: Exception) {
 
@@ -698,7 +827,9 @@ class MainActivity : Activity(), RecognitionListener {
         )
 
         if (text.isNotBlank()) {
+
             handler.post {
+
                 if (!isFinishing && !isDestroyed) {
                     resultText.text = text
                 }
@@ -747,7 +878,9 @@ class MainActivity : Activity(), RecognitionListener {
         )
 
         if (text.isNotBlank()) {
+
             handler.post {
+
                 if (!isFinishing && !isDestroyed) {
                     resultText.text = text
                 }
@@ -776,7 +909,9 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     override fun onTimeout() {
+
         handler.post {
+
             if (!isFinishing && !isDestroyed) {
                 status.text = "Ожидание речи завершено"
             }
