@@ -40,6 +40,7 @@ class MainActivity : Activity(), RecognitionListener {
     private var modelLoading = false
     private var ttsReady = false
     private var isSpeaking = false
+    private var resumeAfterSpeech = false
 
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -136,13 +137,11 @@ class MainActivity : Activity(), RecognitionListener {
                     languageResult == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {
                     ttsReady = false
-                    status.text =
-                        "Не установлен русский голос TTS"
+                    status.text = "Не установлен русский голос TTS"
                     return@TextToSpeech
                 }
 
                 ttsReady = true
-
                 engine.setSpeechRate(1.0f)
                 engine.setPitch(1.0f)
 
@@ -154,29 +153,65 @@ class MainActivity : Activity(), RecognitionListener {
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            isSpeaking = false
+                            handler.post {
+                                isSpeaking = false
+
+                                if (resumeAfterSpeech &&
+                                    !isFinishing &&
+                                    !isDestroyed
+                                ) {
+                                    resumeAfterSpeech = false
+
+                                    handler.postDelayed({
+                                        if (!isFinishing &&
+                                            !isDestroyed &&
+                                            speechService == null
+                                        ) {
+                                            startRecognition()
+                                        }
+                                    }, 400)
+                                }
+                            }
                         }
 
                         @Deprecated("Совместимость")
                         override fun onError(utteranceId: String?) {
-                            isSpeaking = false
+                            finishSpeechWithError()
                         }
 
                         override fun onError(
                             utteranceId: String?,
                             errorCode: Int
                         ) {
-                            isSpeaking = false
+                            finishSpeechWithError()
                         }
                     }
                 )
 
-                status.text =
-                    "Голос Матильды готов\n\nМожно проверять озвучивание"
+                status.text = "Голос Матильды готов"
 
             } else {
                 ttsReady = false
                 status.text = "Не удалось запустить TTS"
+            }
+        }
+    }
+
+    private fun finishSpeechWithError() {
+        handler.post {
+            isSpeaking = false
+
+            if (resumeAfterSpeech && !isFinishing && !isDestroyed) {
+                resumeAfterSpeech = false
+
+                handler.postDelayed({
+                    if (speechService == null &&
+                        !isFinishing &&
+                        !isDestroyed
+                    ) {
+                        startRecognition()
+                    }
+                }, 400)
             }
         }
     }
@@ -187,7 +222,15 @@ class MainActivity : Activity(), RecognitionListener {
             return
         }
 
+        // Запоминаем, было ли активно прослушивание.
+        resumeAfterSpeech = speechService != null
+
+        // Отключаем микрофон на время ответа.
+        releaseRecognizer()
+
         isSpeaking = true
+
+        status.text = "Матильда отвечает..."
 
         val result = tts?.speak(
             text,
@@ -197,7 +240,7 @@ class MainActivity : Activity(), RecognitionListener {
         )
 
         if (result == TextToSpeech.ERROR) {
-            isSpeaking = false
+            finishSpeechWithError()
             status.text = "Ошибка воспроизведения голоса"
         }
     }
@@ -396,6 +439,14 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
+    private fun releaseRecognizer() {
+        speechService?.shutdown()
+        speechService = null
+
+        recognizer?.close()
+        recognizer = null
+    }
+
     private fun startRecognition() {
         if (model == null) {
             status.text = "Сначала установи модель Vosk"
@@ -403,10 +454,11 @@ class MainActivity : Activity(), RecognitionListener {
         }
 
         if (!ttsReady) {
-            status.text =
-                "Ожидаю готовности русского голоса TTS"
+            status.text = "Ожидаю готовности русского голоса TTS"
             return
         }
+
+        if (isSpeaking) return
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
@@ -419,10 +471,7 @@ class MainActivity : Activity(), RecognitionListener {
         }
 
         try {
-            if (speechService != null) {
-                status.text = "Распознавание уже запущено"
-                return
-            }
+            if (speechService != null) return
 
             val newRecognizer = Recognizer(
                 model,
@@ -442,23 +491,18 @@ class MainActivity : Activity(), RecognitionListener {
             status.text = "Матильда слушает...\n\nГовори по-русски"
 
         } catch (e: Exception) {
-            speechService?.shutdown()
-            speechService = null
-
-            recognizer?.close()
-            recognizer = null
-
-            status.text =
-                "Ошибка запуска:\n${e.message}"
+            releaseRecognizer()
+            status.text = "Ошибка запуска:\n${e.message}"
         }
     }
 
     private fun stopRecognition() {
-        speechService?.shutdown()
-        speechService = null
+        resumeAfterSpeech = false
 
-        recognizer?.close()
-        recognizer = null
+        tts?.stop()
+        isSpeaking = false
+
+        releaseRecognizer()
 
         status.text = "Распознавание остановлено"
     }
@@ -507,9 +551,10 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onError(exception: Exception) {
         handler.post {
+            resumeAfterSpeech = false
+            releaseRecognizer()
             status.text =
                 "Ошибка распознавания:\n${exception.message}"
-            stopRecognition()
         }
     }
 
@@ -542,18 +587,16 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     override fun onDestroy() {
-        speechService?.shutdown()
-        speechService = null
+        resumeAfterSpeech = false
 
-        recognizer?.close()
-        recognizer = null
-
-        model?.close()
-        model = null
+        releaseRecognizer()
 
         tts?.stop()
         tts?.shutdown()
         tts = null
+
+        model?.close()
+        model = null
 
         executor.shutdownNow()
 
