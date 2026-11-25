@@ -21,22 +21,31 @@ class LunarisCarController(context: Context) {
     )
 
     fun execute(match: VoiskCommandEngine.Match): DispatchResult? {
-        val commands = match.codes.map { code ->
-            decodeCode(code) ?: return null
+
+        val commands = mutableListOf<CarCommand>()
+
+        for (code in match.codes) {
+            val command = decodeCode(code) ?: return null
+            commands.add(command)
         }
 
         if (commands.isEmpty()) return null
 
-        commands.forEach { command ->
+        for (command in commands) {
+
             val intent = Intent(command.action).apply {
                 setPackage("ru.mark99.carapp")
                 putExtra(command.extraName, command.value)
 
                 if (command.action == ACTION_WINDOW) {
-                    val windowId = command.description.substringAfter("window:")
+                    val windowId = command.description
+                        .substringAfter("window:")
                         .substringBefore(":")
-                        .toIntOrNull() ?: return null
-                    putExtra("windowId", windowId)
+                        .toIntOrNull()
+
+                    if (windowId != null) {
+                        putExtra("windowId", windowId)
+                    }
                 }
             }
 
@@ -45,16 +54,19 @@ class LunarisCarController(context: Context) {
 
         return DispatchResult(
             sent = commands.size,
-            description = commands.joinToString(", ") { it.description }
+            description = commands.joinToString(", ") {
+                it.description
+            }
         )
     }
 
     private fun decodeCode(code: String): CarCommand? {
+
         val number = code.trim().toIntOrNull() ?: return null
 
-        // Окна: 5 — водитель, 6 — передний пассажир,
-        // 7 — заднее левое, 8 — заднее правое.
+        // Окна
         if (code.length == 3 && number in 500..899) {
+
             val windowId = number / 100 - 5
             val percentCode = number % 100
             val value = if (percentCode == 99) 100 else percentCode
@@ -67,7 +79,7 @@ class LunarisCarController(context: Context) {
             )
         }
 
-        // Закрыть люк.
+        // Закрыть люк
         if (number == 12) {
             return CarCommand(
                 action = ACTION_SUNROOF_STATE,
@@ -77,7 +89,7 @@ class LunarisCarController(context: Context) {
             )
         }
 
-        // Микропроветривание люка.
+        // Микропроветривание
         if (number == 21) {
             return CarCommand(
                 action = ACTION_SUNROOF_STATE,
@@ -87,8 +99,9 @@ class LunarisCarController(context: Context) {
             )
         }
 
-        // Положение люка в процентах: например, 9010 = 10%.
+        // Положение люка
         if (code.length == 4 && code.startsWith("9")) {
+
             val value = number % 100
             if (value !in 0..100) return null
 
@@ -100,8 +113,9 @@ class LunarisCarController(context: Context) {
             )
         }
 
-        // Положение шторки панорамы: например, 1050 = 50%.
+        // Положение панорамной шторки
         if (code.length == 4 && code.startsWith("10")) {
+
             val value = number % 100
             if (value !in 0..100) return null
 
@@ -117,6 +131,7 @@ class LunarisCarController(context: Context) {
     }
 
     companion object {
+
         private const val ACTION_WINDOW =
             "ru.mark99.carapp.func.window"
 
