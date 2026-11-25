@@ -19,10 +19,10 @@ class LunarisCarController(context: Context) {
     )
 
     fun execute(match: VoiskCommandEngine.Match): DispatchResult? {
-        // Проверяем все коды до отправки команд.
-        // Если хотя бы один код неизвестен, ничего не отправляем.
+
+        // actionCodes содержит Int, преобразуем каждый код в String.
         val actions = match.actionCodes.map { code ->
-            actionFor(code) ?: return null
+            actionFor(code.toString()) ?: return null
         }
 
         if (actions.isEmpty()) return null
@@ -55,27 +55,22 @@ class LunarisCarController(context: Context) {
                 ACTION_SUNROOF_STATE,
                 mapOf("state" to 0)
             )
-
             "21" -> return CarAction(
                 ACTION_SUNROOF_STATE,
                 mapOf("state" to 2)
             )
-
             "11" -> return CarAction(
                 ACTION_SUNROOF_STATE,
                 mapOf("state" to 1)
             )
-
             "9010" -> return CarAction(
                 ACTION_SUNROOF,
                 mapOf("value" to 10)
             )
-
             "9025" -> return CarAction(
                 ACTION_SUNROOF,
                 mapOf("value" to 25)
             )
-
             "9050" -> return CarAction(
                 ACTION_SUNROOF,
                 mapOf("value" to 50)
@@ -88,22 +83,18 @@ class LunarisCarController(context: Context) {
                 ACTION_ROLLSHADE,
                 mapOf("value" to 0)
             )
-
             "1010" -> return CarAction(
                 ACTION_ROLLSHADE,
                 mapOf("value" to 10)
             )
-
             "1025" -> return CarAction(
                 ACTION_ROLLSHADE,
                 mapOf("value" to 25)
             )
-
             "1050" -> return CarAction(
                 ACTION_ROLLSHADE,
                 mapOf("value" to 50)
             )
-
             "101" -> return CarAction(
                 ACTION_ROLLSHADE,
                 mapOf("value" to 100)
