@@ -2,146 +2,118 @@
 package com.jarvis.belgee
 
 import android.content.Context
-import android.content.Intent
+import org.json.JSONObject
+import java.util.Locale
 
-class LunarisCarController(context: Context) {
+class VoiskCommandEngine(context: Context) {
 
-    data class DispatchResult(
-        val sent: Int,
-        val description: String
-    )
-
-    private val appContext = context.applicationContext
-
-    private data class CarCommand(
+    data class Match(
+        val phrase: String,
+        val normalized: String,
+        val category: String,
+        val code: String,
         val action: String,
-        val extraName: String,
-        val value: Int,
-        val description: String,
-        val windowId: Int? = null
+        val actionCodes: List<Int>
     )
 
-    fun execute(match: VoiskCommandEngine.Match): DispatchResult? {
+    sealed class Resolution {
+        data class Found(val match: Match) : Resolution()
 
-        val commands = mutableListOf<CarCommand>()
+        data class Ambiguous(
+            val phrase: String,
+            val candidates: List<Match>
+        ) : Resolution()
 
-        for (code in match.actionCodes) {
-            val command = decodeCode(code) ?: return null
-            commands.add(command)
-        }
-
-        if (commands.isEmpty()) return null
-
-        for (command in commands) {
-
-            val intent = Intent(command.action).apply {
-                setPackage("ru.mark99.carapp")
-                putExtra(command.extraName, command.value)
-
-                command.windowId?.let {
-                    putExtra("windowId", it)
-                }
-            }
-
-            appContext.sendBroadcast(intent)
-        }
-
-        return DispatchResult(
-            sent = commands.size,
-            description = commands.joinToString(", ") {
-                it.description
-            }
-        )
+        data object NotFound : Resolution()
     }
 
-    private fun decodeCode(code: Int): CarCommand? {
+    private val index: Map<String, List<Match>> = load(context)
 
-        val codeText = code.toString()
+    fun resolve(recognizedText: String): Resolution {
+        val normalized = normalize(recognizedText)
 
-        // Окна: 5 — водитель, 6 — передний пассажир,
-        // 7 — заднее левое, 8 — заднее правое.
-        if (codeText.length == 3 && code in 500..899) {
+        if (normalized.isBlank()) {
+            return Resolution.NotFound
+        }
 
-            val windowId = code / 100 - 5
-            val percentCode = code % 100
-            val value = if (percentCode == 99) 100 else percentCode
+        val candidates = index[normalized]
+            ?: return Resolution.NotFound
 
-            if (windowId !in 0..3 || value !in 0..100) {
-                return null
+        val distinctCodes = candidates.map { it.code }.distinct()
+
+        if (distinctCodes.size > 1) {
+            return Resolution.Ambiguous(normalized, candidates)
+        }
+
+        val selected = candidates.firstOrNull {
+            it.category != "Пользовательский сценарий"
+        } ?: candidates.first()
+
+        return Resolution.Found(selected)
+    }
+
+    fun phraseCount(): Int = index.values.sumOf { it.size }
+
+    private fun load(context: Context): Map<String, List<Match>> {
+        val jsonText = context.assets
+            .open("voisk_commands.json")
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+
+        val root = JSONObject(jsonText)
+        val array = root.getJSONArray("commands")
+
+        val map = LinkedHashMap<String, MutableList<Match>>(array.length())
+
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+
+            val phrase = item.optString("phrase").trim()
+
+            val normalized = normalize(
+                item.optString("normalized", phrase)
+            )
+
+            val code = item.optString("code").trim()
+
+            if (phrase.isBlank() || normalized.isBlank() || code.isBlank()) {
+                continue
             }
 
-            return CarCommand(
-                action = ACTION_WINDOW,
-                extraName = "value",
-                value = value,
-                description = "Окно $windowId: $value%",
-                windowId = windowId
+            val codeParts = code.split('+')
+
+            val codes = codeParts.mapNotNull {
+                it.trim().toIntOrNull()
+            }
+
+            if (codes.isEmpty() || codes.size != codeParts.size) {
+                continue
+            }
+
+            val match = Match(
+                phrase = phrase,
+                normalized = normalized,
+                category = item.optString("category"),
+                code = code,
+                action = item.optString("action"),
+                actionCodes = codes
             )
+
+            map.getOrPut(normalized) {
+                mutableListOf()
+            }.add(match)
         }
 
-        // Закрыть люк.
-        if (code == 12) {
-            return CarCommand(
-                action = ACTION_SUNROOF_STATE,
-                extraName = "state",
-                value = 0,
-                description = "Закрытие люка"
-            )
-        }
-
-        // Микропроветривание люка.
-        if (code == 21) {
-            return CarCommand(
-                action = ACTION_SUNROOF_STATE,
-                extraName = "state",
-                value = 2,
-                description = "Микропроветривание люка"
-            )
-        }
-
-        // Положение люка в процентах: например, 9010 = 10%.
-        if (codeText.length == 4 && codeText.startsWith("9")) {
-
-            val value = code % 100
-            if (value !in 0..100) return null
-
-            return CarCommand(
-                action = ACTION_SUNROOF,
-                extraName = "value",
-                value = value,
-                description = "Люк: $value%"
-            )
-        }
-
-        // Положение шторки панорамы: например, 1050 = 50%.
-        if (codeText.length == 4 && codeText.startsWith("10")) {
-
-            val value = code % 100
-            if (value !in 0..100) return null
-
-            return CarCommand(
-                action = ACTION_ROLLSHADE,
-                extraName = "value",
-                value = value,
-                description = "Шторка панорамы: $value%"
-            )
-        }
-
-        return null
+        return map
     }
 
     companion object {
 
-        private const val ACTION_WINDOW =
-            "ru.mark99.carapp.func.window"
-
-        private const val ACTION_SUNROOF =
-            "ru.mark99.carapp.func.sunroof"
-
-        private const val ACTION_SUNROOF_STATE =
-            "ru.mark99.carapp.func.sunroof.state"
-
-        private const val ACTION_ROLLSHADE =
-            "ru.mark99.carapp.func.rollshade"
+        fun normalize(value: String): String = value
+            .lowercase(Locale.forLanguageTag("ru-RU"))
+            .replace('ё', 'е')
+            .replace(Regex("[^\\p{L}\\p{N}+% ]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 }
