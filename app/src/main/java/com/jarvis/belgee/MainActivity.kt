@@ -633,16 +633,18 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun respondToSpeech(recognizedText: String) {
 
+        // Сначала проверяем автомобильные команды.
         if (processCarCommand(recognizedText)) {
             return
         }
 
-        if (getGroqApiKey().isNotBlank()) {
-            askOnlineAI(recognizedText)
-            return
-        }
+        // Онлайн-ИИ пока не запускаем автоматически.
+        // Подключение Groq оставлено на будущее.
 
-        val phrase = recognizedText.lowercase(Locale.ROOT)
+        val phrase = recognizedText
+            .lowercase(Locale.ROOT)
+            .replace("ё", "е")
+            .trim()
 
         val answer = when {
 
@@ -655,15 +657,30 @@ class MainActivity : Activity(), RecognitionListener {
             phrase.contains("кто ты") ->
                 "Я Матильда, твой автомобильный голосовой помощник."
 
+            phrase.contains("как тебя зовут") ->
+                "Меня зовут Матильда."
+
+            phrase.contains("что ты умеешь") ->
+                "Я умею распознавать голосовые команды " +
+                    "и управлять функциями автомобиля."
+
             phrase.contains("спасибо") ->
                 "Всегда пожалуйста."
 
             phrase.contains("пока") ->
                 "До встречи. Буду ждать твоих команд."
 
+            phrase.contains("ты меня слышишь") ->
+                "Да, я тебя отлично слышу."
+
+            phrase.contains("ты работаешь") ->
+                "Да, я работаю. Голосовая система активна."
+
             else ->
-                "Я услышала: $recognizedText. " +
-                    "Для обычного разговора настрой онлайн-ИИ."
+                "Я услышала тебя. Пока я умею выполнять " +
+                    "автомобильные команды и поддерживать " +
+                    "простые разговорные фразы. " +
+                    "Остальные разговорные функции добавим позже."
         }
 
         speak(answer)
