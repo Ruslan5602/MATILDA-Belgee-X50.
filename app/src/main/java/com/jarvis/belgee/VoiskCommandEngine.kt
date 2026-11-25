@@ -16,7 +16,6 @@ class VoiskCommandEngine(context: Context) {
         val action: String,
         val actionCodes: List<Int>
     ) {
-        // Совместимость с прежними компонентами проекта.
         val codes: List<String>
             get() = actionCodes.map { it.toString() }
     }
@@ -66,19 +65,53 @@ class VoiskCommandEngine(context: Context) {
             return Resolution.NotFound
         }
 
-        val candidates = index[normalized]
+        // 1. Сначала всегда выполняем точный поиск.
+        val exactCandidates = index[normalized]
 
-        if (candidates == null) {
-            lastDiagnostic =
-                "НЕ НАЙДЕНО\n" +
-                "Распознано: $recognizedText\n" +
-                "Нормализация: $normalized\n" +
-                "Загружено фраз: ${phraseCount()}"
-
-            Log.w(TAG, lastDiagnostic)
-            return Resolution.NotFound
+        if (exactCandidates != null) {
+            return resolveCandidates(
+                normalized,
+                exactCandidates,
+                "ТОЧНОЕ СОВПАДЕНИЕ"
+            )
         }
 
+        // 2. Безопасное уточнение только для общих команд окон.
+        val clarification = findWindowClarification(normalized)
+
+        if (clarification.isNotEmpty()) {
+            lastDiagnostic =
+                "ТРЕБУЕТСЯ УТОЧНЕНИЕ\n" +
+                "Распознано: $recognizedText\n" +
+                "Нормализация: $normalized\n" +
+                "Варианты:\n" +
+                clarification.joinToString("\n") {
+                    "${it.action} [код ${it.code}]"
+                }
+
+            Log.d(TAG, lastDiagnostic)
+
+            return Resolution.Ambiguous(
+                normalized,
+                clarification
+            )
+        }
+
+        lastDiagnostic =
+            "НЕ НАЙДЕНО\n" +
+            "Распознано: $recognizedText\n" +
+            "Нормализация: $normalized\n" +
+            "Загружено фраз: ${phraseCount()}"
+
+        Log.w(TAG, lastDiagnostic)
+        return Resolution.NotFound
+    }
+
+    private fun resolveCandidates(
+        normalized: String,
+        candidates: List<Match>,
+        searchType: String
+    ): Resolution {
         val distinctCodes = candidates
             .map { it.code }
             .distinct()
@@ -86,6 +119,7 @@ class VoiskCommandEngine(context: Context) {
         if (distinctCodes.size > 1) {
             lastDiagnostic =
                 "НЕОДНОЗНАЧНО\n" +
+                "Тип поиска: $searchType\n" +
                 "Фраза: $normalized\n" +
                 "Коды: ${distinctCodes.joinToString()}"
 
@@ -103,6 +137,7 @@ class VoiskCommandEngine(context: Context) {
 
         lastDiagnostic =
             "НАЙДЕНО\n" +
+            "Тип поиска: $searchType\n" +
             "Фраза: ${selected.phrase}\n" +
             "Код: ${selected.code}\n" +
             "Действие: ${selected.action}\n" +
@@ -111,6 +146,89 @@ class VoiskCommandEngine(context: Context) {
         Log.d(TAG, lastDiagnostic)
 
         return Resolution.Found(selected)
+    }
+
+    /**
+     * Общая команда "открыть окно" не должна автоматически
+     * выбирать конкретное окно или процент открытия.
+     *
+     * Поэтому здесь возвращаются варианты для уточнения.
+     * Другие категории автомобиля не затрагиваются.
+     */
+    private fun findWindowClarification(
+        normalized: String
+    ): List<Match> {
+        val queryTokens = normalized
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        val hasWindow = queryTokens.any {
+            it == "окно" || it == "окна"
+        }
+
+        val hasOpenAction = queryTokens.contains("открыть")
+        val hasCloseAction = queryTokens.contains("закрыть")
+
+        if (!hasWindow || (!hasOpenAction && !hasCloseAction)) {
+            return emptyList()
+        }
+
+        val possible = index.values
+            .flatten()
+            .filter { match ->
+                val category = match.category.lowercase(Locale.ROOT)
+
+                val isWindow =
+                    category.contains("окно") ||
+                    category.contains("окна") ||
+                    category.contains("пользовательский сценарий")
+
+                if (!isWindow) {
+                    return@filter false
+                }
+
+                val phraseTokens = match.normalized
+                    .split(Regex("\\s+"))
+                    .filter { it.isNotBlank() }
+                    .toSet()
+
+                val containsRequestedWords =
+                    phraseTokens.containsAll(queryTokens)
+
+                val containsCorrectAction =
+                    if (hasOpenAction) {
+                        phraseTokens.contains("открыть")
+                    } else {
+                        phraseTokens.contains("закрыть")
+                    }
+
+                val containsWindow =
+                    phraseTokens.contains("окно") ||
+                    phraseTokens.contains("окна")
+
+                containsRequestedWords &&
+                    containsCorrectAction &&
+                    containsWindow
+            }
+
+        if (possible.isEmpty()) {
+            return emptyList()
+        }
+
+        // Убираем повторяющиеся фразы с одинаковым кодом.
+        val unique = possible
+            .distinctBy { it.code }
+            .sortedWith(
+                compareBy<Match> {
+                    it.normalized.split(" ").size
+                }.thenBy {
+                    it.category
+                }
+            )
+
+        // Не показываем бесконечный список вариантов.
+        return unique.take(MAX_CLARIFICATION_OPTIONS)
     }
 
     fun phraseCount(): Int {
@@ -136,7 +254,6 @@ class VoiskCommandEngine(context: Context) {
     private fun load(
         context: Context
     ): Map<String, List<Match>> {
-
         val jsonText = context.assets
             .open("voisk_commands.json")
             .bufferedReader(Charsets.UTF_8)
@@ -221,6 +338,8 @@ class VoiskCommandEngine(context: Context) {
     companion object {
 
         private const val TAG = "MATILDA_VOISK"
+
+        private const val MAX_CLARIFICATION_OPTIONS = 8
 
         private val numberWords = mapOf(
             "ноль" to 0,
@@ -339,7 +458,6 @@ class VoiskCommandEngine(context: Context) {
                 }
 
                 var word = tokens[i]
-
                 word = wordAliases[word] ?: word
 
                 if (
