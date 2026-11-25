@@ -1,4 +1,3 @@
-
 package com.jarvis.belgee
 
 import android.Manifest
@@ -214,7 +213,8 @@ class MainActivity : Activity(), RecognitionListener {
             )
 
             resultText.text =
-                "Автомобильных команд загружено: $commandCount"
+                voiskCommandEngine?.diagnosticInfo()
+                    ?: "Автомобильные команды загружено: $commandCount"
 
         } catch (e: Exception) {
 
@@ -228,7 +228,7 @@ class MainActivity : Activity(), RecognitionListener {
             )
 
             resultText.text =
-                "Автомобильные команды не загружены"
+                "Автомобильные команды не загружены\n${e.message}"
         }
     }
 
@@ -242,6 +242,10 @@ class MainActivity : Activity(), RecognitionListener {
             engine.resolve(recognizedText)
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка поиска команды VOISK", e)
+
+            resultText.text =
+                "Ошибка поиска команды VOISK:\n${e.message}"
+
             return false
         }
 
@@ -285,7 +289,19 @@ class MainActivity : Activity(), RecognitionListener {
                 true
             }
 
-            VoiskCommandEngine.Resolution.NotFound -> false
+            VoiskCommandEngine.Resolution.NotFound -> {
+
+                val diagnostic = engine.diagnosticInfo()
+
+                Log.w(
+                    TAG,
+                    "Команда не найдена:\n$diagnostic"
+                )
+
+                resultText.text = diagnostic
+
+                false
+            }
         }
     }
 
@@ -309,9 +325,6 @@ class MainActivity : Activity(), RecognitionListener {
 
         try {
 
-            // Преобразуем результат VOISK
-            // в универсальную автомобильную команду.
-
             val command = VehicleCommand(
                 phrase = match.phrase,
                 normalizedPhrase = match.normalized,
@@ -321,13 +334,13 @@ class MainActivity : Activity(), RecognitionListener {
                 actionCodes = match.actionCodes
             )
 
-            // Проверяем, умеет ли выбранный контроллер
-            // обрабатывать все коды этой команды.
-
             if (!controller.canHandle(command)) {
 
                 resultText.text =
-                    "Команда пока не поддерживается контроллером"
+                    "Команда найдена, но не поддерживается контроллером\n\n" +
+                        "Фраза: ${match.phrase}\n" +
+                        "Код: ${match.code}\n" +
+                        "Действие: ${match.action}"
 
                 speak(
                     "Я распознала команду, " +
@@ -341,8 +354,6 @@ class MainActivity : Activity(), RecognitionListener {
 
                 return
             }
-
-            // Отправляем команду через универсальный интерфейс.
 
             val result = controller.execute(command)
 
@@ -359,9 +370,11 @@ class MainActivity : Activity(), RecognitionListener {
                 VehicleCommandStatus.SENT -> {
 
                     resultText.text =
-                        "Автомобильная команда: ${match.phrase}\n" +
+                        "Команда найдена: ${match.phrase}\n" +
+                            "Код: ${match.code}\n" +
                             "Отправлено сигналов: ${result.sentCount}\n" +
-                            "Контроллер: ${result.controllerId}"
+                            "Контроллер: ${result.controllerId}\n\n" +
+                            "Отправка сигнала не подтверждает физическое выполнение."
 
                     val description = result.description
                         .takeIf { it.isNotBlank() }
@@ -704,8 +717,6 @@ class MainActivity : Activity(), RecognitionListener {
         if (processCarCommand(recognizedText)) {
             return
         }
-
-        // Онлайн-ИИ пока не запускаем автоматически.
 
         val phrase = recognizedText
             .lowercase(Locale.ROOT)
