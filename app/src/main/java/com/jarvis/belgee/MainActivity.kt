@@ -46,10 +46,12 @@ class MainActivity : Activity(), RecognitionListener {
     private var speechService: SpeechService? = null
     private var tts: TextToSpeech? = null
 
-    // АВТОМОБИЛЬНЫЕ КОМАНДЫ VOISK / LUNARIS
+    // АВТОМОБИЛЬНАЯ АРХИТЕКТУРА
 
     private var voiskCommandEngine: VoiskCommandEngine? = null
     private var lunarisCarController: LunarisCarController? = null
+
+    private val vehicleCapabilities = VehicleCapabilities()
 
     @Volatile
     private var modelLoading = false
@@ -291,7 +293,13 @@ class MainActivity : Activity(), RecognitionListener {
         match: VoiskCommandEngine.Match
     ) {
 
-        val controller = lunarisCarController ?: return
+        val controller = lunarisCarController
+
+        if (controller == null) {
+            resultText.text = "Автомобильный контроллер не инициализирован"
+            speak("Автомобильный контроллер сейчас недоступен.")
+            return
+        }
 
         Log.d(
             TAG,
@@ -301,40 +309,100 @@ class MainActivity : Activity(), RecognitionListener {
 
         try {
 
-            val result = controller.execute(match)
+            // Преобразуем результат VOISK
+            // в универсальную автомобильную команду.
 
-            if (result == null) {
+            val command = VehicleCommand(
+                phrase = match.phrase,
+                normalizedPhrase = match.normalized,
+                category = match.category,
+                code = match.code,
+                action = match.action,
+                actionCodes = match.actionCodes
+            )
+
+            // Проверяем, умеет ли выбранный контроллер
+            // обрабатывать все коды этой команды.
+
+            if (!controller.canHandle(command)) {
+
+                resultText.text =
+                    "Команда пока не поддерживается контроллером"
+
+                speak(
+                    "Я распознала команду, " +
+                        "но этот контроллер пока её не поддерживает."
+                )
 
                 Log.w(
                     TAG,
-                    "Команда найдена, но не поддерживается: ${match.code}"
-                )
-
-                resultText.text =
-                    "Команда найдена, но действие не поддерживается"
-
-                speak(
-                    "Я распознала автомобильную команду, " +
-                        "но пока не могу выполнить это действие."
+                    "Контроллер не поддерживает команду: ${match.code}"
                 )
 
                 return
             }
 
+            // Отправляем команду через универсальный интерфейс.
+
+            val result = controller.execute(command)
+
             Log.d(
                 TAG,
-                "Отправлено автомобильных команд: ${result.sent}"
+                "Результат автомобильной команды: " +
+                    "status=${result.status}, " +
+                    "sentCount=${result.sentCount}, " +
+                    "controller=${result.controllerId}"
             )
 
-            resultText.text =
-                "Автомобильная команда: ${match.phrase}\n" +
-                    "Отправлено сигналов: ${result.sent}"
+            when (result.status) {
 
-            speak(
-                "Команда отправлена. " +
-                    "${result.description}. " +
-                    "Проверь выполнение на автомобиле."
-            )
+                VehicleCommandStatus.SENT -> {
+
+                    resultText.text =
+                        "Автомобильная команда: ${match.phrase}\n" +
+                            "Отправлено сигналов: ${result.sentCount}\n" +
+                            "Контроллер: ${result.controllerId}"
+
+                    val description = result.description
+                        .takeIf { it.isNotBlank() }
+                        ?: "Сигнал отправлен"
+
+                    speak(
+                        "$description. " +
+                            "Проверь выполнение на автомобиле."
+                    )
+                }
+
+                VehicleCommandStatus.UNSUPPORTED -> {
+
+                    resultText.text =
+                        "Команда не поддерживается\n${result.description}"
+
+                    speak(
+                        "Эта автомобильная функция пока не поддерживается."
+                    )
+                }
+
+                VehicleCommandStatus.REJECTED -> {
+
+                    resultText.text =
+                        "Команда отклонена\n${result.description}"
+
+                    speak(
+                        "Автомобильная команда отклонена."
+                    )
+                }
+
+                VehicleCommandStatus.FAILED -> {
+
+                    resultText.text =
+                        "Ошибка отправки команды\n${result.description}"
+
+                    speak(
+                        "Не удалось отправить автомобильную команду."
+                    )
+                }
+            }
 
         } catch (e: Exception) {
 
@@ -633,13 +701,11 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun respondToSpeech(recognizedText: String) {
 
-        // Сначала проверяем автомобильные команды.
         if (processCarCommand(recognizedText)) {
             return
         }
 
         // Онлайн-ИИ пока не запускаем автоматически.
-        // Подключение Groq оставлено на будущее.
 
         val phrase = recognizedText
             .lowercase(Locale.ROOT)
