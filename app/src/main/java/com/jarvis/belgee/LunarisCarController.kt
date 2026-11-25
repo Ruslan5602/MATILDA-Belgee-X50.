@@ -24,7 +24,7 @@ class LunarisCarController(context: Context) {
 
         val commands = mutableListOf<CarCommand>()
 
-        for (code in match.codes) {
+        for (code in match.actionCodes) {
             val command = decodeCode(code) ?: return null
             commands.add(command)
         }
@@ -60,9 +60,9 @@ class LunarisCarController(context: Context) {
         )
     }
 
-    private fun decodeCode(code: String): CarCommand? {
+    private fun decodeCode(number: Int): CarCommand? {
 
-        val number = code.trim().toIntOrNull() ?: return null
+        val code = number.toString()
 
         // Окна
         if (code.length == 3 && number in 500..899) {
