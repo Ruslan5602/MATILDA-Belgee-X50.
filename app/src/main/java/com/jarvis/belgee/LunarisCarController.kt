@@ -19,9 +19,9 @@ class LunarisCarController(context: Context) {
     )
 
     fun execute(match: VoiskCommandEngine.Match): DispatchResult? {
-        // Сначала проверяем все коды. Если хотя бы один неизвестен,
-        // не отправляем частично выполненный сценарий.
-        val actions = match.codes.map { code ->
+        // Проверяем все коды до отправки команд.
+        // Если хотя бы один код неизвестен, ничего не отправляем.
+        val actions = match.actionCodes.map { code ->
             actionFor(code) ?: return null
         }
 
@@ -30,16 +30,20 @@ class LunarisCarController(context: Context) {
         actions.forEach { command ->
             val intent = Intent(command.action).apply {
                 setPackage(LUNARIS_PACKAGE)
+
                 command.intExtras.forEach { (key, value) ->
                     putExtra(key, value)
                 }
             }
+
             appContext.sendBroadcast(intent)
         }
 
         return DispatchResult(
-            actions.size,
-            match.action.ifBlank { "Команда отправлена в Lunaris" }
+            sent = actions.size,
+            description = match.action.ifBlank {
+                "Команда отправлена в Lunaris"
+            }
         )
     }
 
@@ -47,22 +51,63 @@ class LunarisCarController(context: Context) {
 
         // ЛЮК
         when (code) {
-            "12" -> return CarAction(ACTION_SUNROOF_STATE, mapOf("state" to 0))
-            "21" -> return CarAction(ACTION_SUNROOF_STATE, mapOf("state" to 2))
-            "11" -> return CarAction(ACTION_SUNROOF_STATE, mapOf("state" to 1))
+            "12" -> return CarAction(
+                ACTION_SUNROOF_STATE,
+                mapOf("state" to 0)
+            )
 
-            "9010" -> return CarAction(ACTION_SUNROOF, mapOf("value" to 10))
-            "9025" -> return CarAction(ACTION_SUNROOF, mapOf("value" to 25))
-            "9050" -> return CarAction(ACTION_SUNROOF, mapOf("value" to 50))
+            "21" -> return CarAction(
+                ACTION_SUNROOF_STATE,
+                mapOf("state" to 2)
+            )
+
+            "11" -> return CarAction(
+                ACTION_SUNROOF_STATE,
+                mapOf("state" to 1)
+            )
+
+            "9010" -> return CarAction(
+                ACTION_SUNROOF,
+                mapOf("value" to 10)
+            )
+
+            "9025" -> return CarAction(
+                ACTION_SUNROOF,
+                mapOf("value" to 25)
+            )
+
+            "9050" -> return CarAction(
+                ACTION_SUNROOF,
+                mapOf("value" to 50)
+            )
         }
 
         // ШТОРКА ПАНОРАМЫ
         when (code) {
-            "102" -> return CarAction(ACTION_ROLLSHADE, mapOf("value" to 0))
-            "1010" -> return CarAction(ACTION_ROLLSHADE, mapOf("value" to 10))
-            "1025" -> return CarAction(ACTION_ROLLSHADE, mapOf("value" to 25))
-            "1050" -> return CarAction(ACTION_ROLLSHADE, mapOf("value" to 50))
-            "101" -> return CarAction(ACTION_ROLLSHADE, mapOf("value" to 100))
+            "102" -> return CarAction(
+                ACTION_ROLLSHADE,
+                mapOf("value" to 0)
+            )
+
+            "1010" -> return CarAction(
+                ACTION_ROLLSHADE,
+                mapOf("value" to 10)
+            )
+
+            "1025" -> return CarAction(
+                ACTION_ROLLSHADE,
+                mapOf("value" to 25)
+            )
+
+            "1050" -> return CarAction(
+                ACTION_ROLLSHADE,
+                mapOf("value" to 50)
+            )
+
+            "101" -> return CarAction(
+                ACTION_ROLLSHADE,
+                mapOf("value" to 100)
+            )
         }
 
         // ОКНА
@@ -141,7 +186,6 @@ class LunarisCarController(context: Context) {
         }
 
         // ТОЧНАЯ ТЕМПЕРАТУРА
-        // Для climat.temp подтверждён extra "value".
         val temperature = when (code) {
             "917" -> 17
             "920" -> 20
@@ -159,13 +203,14 @@ class LunarisCarController(context: Context) {
             )
         }
 
-        // Остальные команды пока не отправляем:
-        // для них требуется подтвердить формат extras Lunaris.
+        // Неизвестные команды не отправляем.
         return null
     }
 
     companion object {
-        private const val LUNARIS_PACKAGE = "ru.mark99.carapp"
+
+        private const val LUNARIS_PACKAGE =
+            "ru.mark99.carapp"
 
         private const val ACTION_WINDOW =
             "ru.mark99.carapp.func.window"
