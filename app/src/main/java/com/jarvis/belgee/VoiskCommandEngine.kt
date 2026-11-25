@@ -2,6 +2,7 @@
 package com.jarvis.belgee
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONObject
 import java.util.Locale
 
@@ -27,34 +28,115 @@ class VoiskCommandEngine(context: Context) {
         data object NotFound : Resolution()
     }
 
-    private val index: Map<String, List<Match>> = load(context)
+    private val index: Map<String, List<Match>>
+
+    private var loadedCount = 0
+    private var skippedCount = 0
+    private var loadError: String? = null
+
+    @Volatile
+    private var lastDiagnostic = "Поиск ещё не выполнялся"
+
+    init {
+        index = try {
+            load(context.applicationContext)
+        } catch (e: Exception) {
+            loadError = e.message ?: e.javaClass.simpleName
+            Log.e(TAG, "Ошибка загрузки VOISK JSON", e)
+            emptyMap()
+        }
+
+        Log.d(
+            TAG,
+            "VOISK загрузка: фраз=${phraseCount()}, " +
+                "уникальных=${index.size}, " +
+                "пропущено=$skippedCount, " +
+                "ошибка=${loadError ?: "нет"}"
+        )
+    }
 
     fun resolve(recognizedText: String): Resolution {
+
         val normalized = normalize(recognizedText)
 
         if (normalized.isBlank()) {
+            lastDiagnostic = "Пустая распознанная фраза"
+            Log.w(TAG, lastDiagnostic)
             return Resolution.NotFound
         }
 
         val candidates = index[normalized]
-            ?: return Resolution.NotFound
 
-        val distinctCodes = candidates.map { it.code }.distinct()
+        if (candidates == null) {
+            lastDiagnostic =
+                "НЕ НАЙДЕНО\n" +
+                "Распознано: $recognizedText\n" +
+                "Нормализация: $normalized\n" +
+                "Загружено фраз: ${phraseCount()}"
+
+            Log.w(TAG, lastDiagnostic)
+
+            return Resolution.NotFound
+        }
+
+        val distinctCodes = candidates
+            .map { it.code }
+            .distinct()
 
         if (distinctCodes.size > 1) {
-            return Resolution.Ambiguous(normalized, candidates)
+
+            lastDiagnostic =
+                "НЕОДНОЗНАЧНО\n" +
+                "Фраза: $normalized\n" +
+                "Коды: ${distinctCodes.joinToString()}"
+
+            Log.w(TAG, lastDiagnostic)
+
+            return Resolution.Ambiguous(
+                normalized,
+                candidates
+            )
         }
 
         val selected = candidates.firstOrNull {
             it.category != "Пользовательский сценарий"
         } ?: candidates.first()
 
+        lastDiagnostic =
+            "НАЙДЕНО\n" +
+            "Фраза: ${selected.phrase}\n" +
+            "Код: ${selected.code}\n" +
+            "Действие: ${selected.action}"
+
+        Log.d(TAG, lastDiagnostic)
+
         return Resolution.Found(selected)
     }
 
-    fun phraseCount(): Int = index.values.sumOf { it.size }
+    fun phraseCount(): Int {
+        return index.values.sumOf { it.size }
+    }
 
-    private fun load(context: Context): Map<String, List<Match>> {
+    fun uniquePhraseCount(): Int {
+        return index.size
+    }
+
+    fun diagnosticInfo(): String {
+        return buildString {
+            append("Диагностика VOISK\n\n")
+            append("Загружено фраз: ${phraseCount()}\n")
+            append("Уникальных фраз: ${uniquePhraseCount()}\n")
+            append("Пропущено записей: $skippedCount\n")
+            append("Ошибка загрузки: ${loadError ?: "нет"}\n\n")
+            append("Последний поиск:\n")
+            append(lastDiagnostic)
+        }
+    }
+
+    private fun load(
+        context: Context
+    ): Map<String, List<Match>> {
+
         val jsonText = context.assets
             .open("voisk_commands.json")
             .bufferedReader(Charsets.UTF_8)
@@ -63,45 +145,74 @@ class VoiskCommandEngine(context: Context) {
         val root = JSONObject(jsonText)
         val array = root.getJSONArray("commands")
 
-        val map = LinkedHashMap<String, MutableList<Match>>(array.length())
+        val map =
+            LinkedHashMap<String, MutableList<Match>>(
+                array.length()
+            )
 
         for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
 
-            val phrase = item.optString("phrase").trim()
+            try {
+                val item = array.getJSONObject(i)
 
-            val normalized = normalize(
-                item.optString("normalized", phrase)
-            )
+                val phrase = item
+                    .optString("phrase")
+                    .trim()
 
-            val code = item.optString("code").trim()
+                val normalized = normalize(
+                    item.optString("normalized", phrase)
+                )
 
-            if (phrase.isBlank() || normalized.isBlank() || code.isBlank()) {
-                continue
+                val code = item
+                    .optString("code")
+                    .trim()
+
+                if (
+                    phrase.isBlank() ||
+                    normalized.isBlank() ||
+                    code.isBlank()
+                ) {
+                    skippedCount++
+                    continue
+                }
+
+                val codeParts = code.split('+')
+
+                val codes = codeParts.mapNotNull {
+                    it.trim().toIntOrNull()
+                }
+
+                if (
+                    codes.isEmpty() ||
+                    codes.size != codeParts.size
+                ) {
+                    skippedCount++
+                    continue
+                }
+
+                val match = Match(
+                    phrase = phrase,
+                    normalized = normalized,
+                    category = item.optString("category"),
+                    code = code,
+                    action = item.optString("action"),
+                    actionCodes = codes
+                )
+
+                map.getOrPut(normalized) {
+                    mutableListOf()
+                }.add(match)
+
+                loadedCount++
+
+            } catch (e: Exception) {
+                skippedCount++
+                Log.e(
+                    TAG,
+                    "Ошибка записи словаря №${i + 1}",
+                    e
+                )
             }
-
-            val codeParts = code.split('+')
-
-            val codes = codeParts.mapNotNull {
-                it.trim().toIntOrNull()
-            }
-
-            if (codes.isEmpty() || codes.size != codeParts.size) {
-                continue
-            }
-
-            val match = Match(
-                phrase = phrase,
-                normalized = normalized,
-                category = item.optString("category"),
-                code = code,
-                action = item.optString("action"),
-                actionCodes = codes
-            )
-
-            map.getOrPut(normalized) {
-                mutableListOf()
-            }.add(match)
         }
 
         return map
@@ -109,11 +220,15 @@ class VoiskCommandEngine(context: Context) {
 
     companion object {
 
-        fun normalize(value: String): String = value
-            .lowercase(Locale.forLanguageTag("ru-RU"))
-            .replace('ё', 'е')
-            .replace(Regex("[^\\p{L}\\p{N}+% ]+"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        private const val TAG = "MATILDA_VOISK"
+
+        fun normalize(value: String): String {
+            return value
+                .lowercase(Locale.forLanguageTag("ru-RU"))
+                .replace('ё', 'е')
+                .replace(Regex("[^\\p{L}\\p{N}+% ]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
     }
 }
