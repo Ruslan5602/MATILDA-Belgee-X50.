@@ -46,6 +46,11 @@ class MainActivity : Activity(), RecognitionListener {
     private var speechService: SpeechService? = null
     private var tts: TextToSpeech? = null
 
+    // АВТОМОБИЛЬНЫЕ КОМАНДЫ VOISK / LUNARIS
+
+    private var voiskCommandEngine: VoiskCommandEngine? = null
+    private var lunarisCarController: LunarisCarController? = null
+
     @Volatile
     private var modelLoading = false
 
@@ -181,9 +186,127 @@ class MainActivity : Activity(), RecognitionListener {
 
         setContentView(layout)
 
+        // Инициализация автомобильных команд
+        initializeCarCommands()
+
         initializeTts()
         updateMicrophoneStatus()
         restoreSavedModel()
+    }
+
+    // АВТОМОБИЛЬНЫЕ КОМАНДЫ
+
+    private fun initializeCarCommands() {
+
+        try {
+            voiskCommandEngine =
+                VoiskCommandEngine(applicationContext)
+
+            lunarisCarController =
+                LunarisCarController(applicationContext)
+
+            val commandCount =
+                voiskCommandEngine?.size() ?: 0
+
+            Log.d(
+                TAG,
+                "Автомобильные команды загружены: $commandCount"
+            )
+
+            resultText.text =
+                "Автомобильных команд загружено: $commandCount"
+
+        } catch (e: Exception) {
+
+            voiskCommandEngine = null
+            lunarisCarController = null
+
+            Log.e(
+                TAG,
+                "Ошибка загрузки автомобильных команд",
+                e
+            )
+
+            resultText.text =
+                "Автомобильные команды не загружены"
+        }
+    }
+
+    private fun processCarCommand(
+        recognizedText: String
+    ): Boolean {
+
+        val engine = voiskCommandEngine ?: return false
+        val controller = lunarisCarController ?: return false
+
+        val match = try {
+            engine.find(recognizedText)
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка поиска команды VOISK", e)
+            null
+        } ?: return false
+
+        Log.d(
+            TAG,
+            "Найдена автомобильная команда: " +
+                "${match.phrase}, code=${match.code}"
+        )
+
+        try {
+
+            val result = controller.execute(match)
+
+            if (result == null) {
+
+                Log.w(
+                    TAG,
+                    "Команда найдена, но не поддерживается: ${match.code}"
+                )
+
+                resultText.text =
+                    "Команда найдена, но действие не поддерживается"
+
+                speak(
+                    "Я распознала автомобильную команду, " +
+                    "но пока не могу выполнить это действие."
+                )
+
+                return true
+            }
+
+            Log.d(
+                TAG,
+                "Отправлено автомобильных команд: ${result.sent}"
+            )
+
+            resultText.text =
+                "Автомобильная команда: ${match.phrase}\n" +
+                "Отправлено сигналов: ${result.sent}"
+
+            speak(
+                "Команда отправлена. " +
+                "${result.description}. " +
+                "Проверь выполнение на автомобиле."
+            )
+
+        } catch (e: Exception) {
+
+            Log.e(
+                TAG,
+                "Ошибка выполнения автомобильной команды",
+                e
+            )
+
+            resultText.text =
+                "Ошибка автомобильной команды:\n${e.message}"
+
+            speak(
+                "Не удалось отправить автомобильную команду. " +
+                "Подробности отображены на экране."
+            )
+        }
+
+        return true
     }
 
     // НАСТРОЙКИ GROQ
@@ -464,6 +587,16 @@ class MainActivity : Activity(), RecognitionListener {
     // ОБРАБОТКА РЕЧИ
 
     private fun respondToSpeech(recognizedText: String) {
+
+        // Сначала проверяем автомобильные команды.
+        // Они должны работать даже при включённом Groq.
+
+        if (processCarCommand(recognizedText)) {
+            return
+        }
+
+        // Если автомобильная команда не найдена,
+        // используем обычную логику общения.
 
         if (getGroqApiKey().isNotBlank()) {
             askOnlineAI(recognizedText)
