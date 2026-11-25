@@ -29,8 +29,6 @@ class VoiskCommandEngine(context: Context) {
     }
 
     private val index: Map<String, List<Match>>
-
-    private var loadedCount = 0
     private var skippedCount = 0
     private var loadError: String? = null
 
@@ -48,7 +46,7 @@ class VoiskCommandEngine(context: Context) {
 
         Log.d(
             TAG,
-            "VOISK загрузка: фраз=${phraseCount()}, " +
+            "VOISK: фраз=${phraseCount()}, " +
                 "уникальных=${index.size}, " +
                 "пропущено=$skippedCount, " +
                 "ошибка=${loadError ?: "нет"}"
@@ -56,12 +54,10 @@ class VoiskCommandEngine(context: Context) {
     }
 
     fun resolve(recognizedText: String): Resolution {
-
-        val normalized = normalize(recognizedText)
+        val normalized = canonicalize(recognizedText)
 
         if (normalized.isBlank()) {
             lastDiagnostic = "Пустая распознанная фраза"
-            Log.w(TAG, lastDiagnostic)
             return Resolution.NotFound
         }
 
@@ -75,7 +71,6 @@ class VoiskCommandEngine(context: Context) {
                 "Загружено фраз: ${phraseCount()}"
 
             Log.w(TAG, lastDiagnostic)
-
             return Resolution.NotFound
         }
 
@@ -84,7 +79,6 @@ class VoiskCommandEngine(context: Context) {
             .distinct()
 
         if (distinctCodes.size > 1) {
-
             lastDiagnostic =
                 "НЕОДНОЗНАЧНО\n" +
                 "Фраза: $normalized\n" +
@@ -106,10 +100,10 @@ class VoiskCommandEngine(context: Context) {
             "НАЙДЕНО\n" +
             "Фраза: ${selected.phrase}\n" +
             "Код: ${selected.code}\n" +
-            "Действие: ${selected.action}"
+            "Действие: ${selected.action}\n" +
+            "Нормализация: $normalized"
 
         Log.d(TAG, lastDiagnostic)
-
         return Resolution.Found(selected)
     }
 
@@ -151,7 +145,6 @@ class VoiskCommandEngine(context: Context) {
             )
 
         for (i in 0 until array.length()) {
-
             try {
                 val item = array.getJSONObject(i)
 
@@ -159,7 +152,7 @@ class VoiskCommandEngine(context: Context) {
                     .optString("phrase")
                     .trim()
 
-                val normalized = normalize(
+                val normalized = canonicalize(
                     item.optString("normalized", phrase)
                 )
 
@@ -177,7 +170,6 @@ class VoiskCommandEngine(context: Context) {
                 }
 
                 val codeParts = code.split('+')
-
                 val codes = codeParts.mapNotNull {
                     it.trim().toIntOrNull()
                 }
@@ -203,8 +195,6 @@ class VoiskCommandEngine(context: Context) {
                     mutableListOf()
                 }.add(match)
 
-                loadedCount++
-
             } catch (e: Exception) {
                 skippedCount++
                 Log.e(
@@ -222,13 +212,130 @@ class VoiskCommandEngine(context: Context) {
 
         private const val TAG = "MATILDA_VOISK"
 
+        private val numberWords = mapOf(
+            "ноль" to 0,
+            "один" to 1,
+            "одна" to 1,
+            "одно" to 1,
+            "одну" to 1,
+            "два" to 2,
+            "две" to 2,
+            "три" to 3,
+            "четыре" to 4,
+            "пять" to 5,
+            "шесть" to 6,
+            "семь" to 7,
+            "восемь" to 8,
+            "девять" to 9,
+            "десять" to 10,
+            "одиннадцать" to 11,
+            "двенадцать" to 12,
+            "тринадцать" to 13,
+            "четырнадцать" to 14,
+            "пятнадцать" to 15,
+            "шестнадцать" to 16,
+            "семнадцать" to 17,
+            "восемнадцать" to 18,
+            "девятнадцать" to 19,
+            "двадцать" to 20,
+            "тридцать" to 30,
+            "сорок" to 40,
+            "пятьдесят" to 50,
+            "шестьдесят" to 60,
+            "семьдесят" to 70,
+            "восемьдесят" to 80,
+            "девяносто" to 90,
+            "сто" to 100,
+            "двести" to 200,
+            "триста" to 300,
+            "четыреста" to 400,
+            "пятьсот" to 500,
+            "шестьсот" to 600,
+            "семьсот" to 700,
+            "восемьсот" to 800,
+            "девятьсот" to 900
+        )
+
+        private val wordAliases = mapOf(
+            "открой" to "открыть",
+            "откройте" to "открыть",
+            "открывай" to "открыть",
+            "закрой" to "закрыть",
+            "закройте" to "закрыть",
+            "закрывай" to "закрыть",
+            "включи" to "включить",
+            "включите" to "включить",
+            "выключи" to "выключить",
+            "выключите" to "выключить",
+            "подними" to "поднять",
+            "поднимите" to "поднять",
+            "опусти" to "опустить",
+            "опустите" to "опустить",
+            "установи" to "установить",
+            "установите" to "установить",
+            "поставь" to "установить",
+            "поставьте" to "установить"
+        )
+
         fun normalize(value: String): String {
             return value
                 .lowercase(Locale.forLanguageTag("ru-RU"))
                 .replace('ё', 'е')
-                .replace(Regex("[^\\p{L}\\p{N}+% ]+"), " ")
+                .replace("%", " процент ")
+                .replace(
+                    Regex("[^\\p{L}\\p{N}+ ]+"),
+                    " "
+                )
                 .replace(Regex("\\s+"), " ")
                 .trim()
+        }
+
+        private fun canonicalize(value: String): String {
+            val tokens = normalize(value)
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+
+            val result = mutableListOf<String>()
+            var i = 0
+
+            while (i < tokens.size) {
+                val number = numberWords[tokens[i]]
+
+                if (number != null) {
+                    var total = number
+                    var j = i + 1
+
+                    while (
+                        j < tokens.size &&
+                        numberWords.containsKey(tokens[j])
+                    ) {
+                        total += numberWords[tokens[j]]!!
+                        j++
+                    }
+
+                    result.add(total.toString())
+                    i = j
+                    continue
+                }
+
+                var word = tokens[i]
+
+                word = wordAliases[word] ?: word
+
+                if (
+                    word == "процента" ||
+                    word == "процентов" ||
+                    word == "проценту" ||
+                    word == "процентом"
+                ) {
+                    word = "процент"
+                }
+
+                result.add(word)
+                i++
+            }
+
+            return result.joinToString(" ")
         }
     }
 }
