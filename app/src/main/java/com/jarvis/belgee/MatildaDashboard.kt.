@@ -39,6 +39,12 @@ class MatildaDashboard(
     private lateinit var controllerView: TextView
     private lateinit var commandView: TextView
 
+    val statusTextView: TextView
+        get() = statusView
+
+    val resultTextView: TextView
+        get() = resultView
+
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER
@@ -88,8 +94,6 @@ class MatildaDashboard(
         titleBlock.addView(title)
         titleBlock.addView(subtitle)
 
-        val spacer = View(context)
-
         val ready = TextView(context).apply {
             text = "●  СИСТЕМА MATILDA"
             textSize = 13f
@@ -126,8 +130,6 @@ class MatildaDashboard(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER
         }
-
-        // Левая зона
 
         val identity = panel().apply {
             orientation = VERTICAL
@@ -167,15 +169,11 @@ class MatildaDashboard(
             gravity = Gravity.CENTER
         }
 
-        val modelButton = makeButton(
-            "ВЫБРАТЬ МОДЕЛЬ VOSK"
-        ) {
+        val modelButton = makeButton("ВЫБРАТЬ МОДЕЛЬ VOSK") {
             actions.onChooseModel()
         }
 
-        val voiceButton = makeButton(
-            "ПРОВЕРИТЬ ГОЛОС"
-        ) {
+        val voiceButton = makeButton("ПРОВЕРИТЬ ГОЛОС") {
             actions.onTestVoice()
         }
 
@@ -199,8 +197,6 @@ class MatildaDashboard(
                 dp(42)
             )
         )
-
-        // Центральная зона
 
         val center = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -264,8 +260,6 @@ class MatildaDashboard(
             LayoutParams(dp(190), dp(42))
         )
 
-        // Правая зона
-
         val information = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -315,12 +309,10 @@ class MatildaDashboard(
             identity,
             LayoutParams(0, LayoutParams.MATCH_PARENT, 0.9f)
         )
-
         content.addView(
             center,
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.15f)
         )
-
         content.addView(
             information,
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
@@ -348,19 +340,26 @@ class MatildaDashboard(
             setPadding(dp(6), dp(4), dp(6), dp(4))
         }
 
-        val home = bottomButton("⌂", "ГЛАВНЫЙ") {}
-        val diagnostics = bottomButton("▥", "ДИАГНОСТИКА") {
-            actions.onDiagnostics()
-        }
-        val settings = bottomButton("⚙", "НАСТРОЙКИ") {
-            actions.onSettings()
-        }
-        val about = bottomButton("ⓘ", "О МАТИЛЬДЕ") {}
-
-        bar.addView(home, weightedParams())
-        bar.addView(diagnostics, weightedParams())
-        bar.addView(settings, weightedParams())
-        bar.addView(about, weightedParams())
+        bar.addView(
+            bottomButton("⌂", "ГЛАВНЫЙ") {},
+            weightedParams()
+        )
+        bar.addView(
+            bottomButton("▥", "ДИАГНОСТИКА") {
+                actions.onDiagnostics()
+            },
+            weightedParams()
+        )
+        bar.addView(
+            bottomButton("⚙", "НАСТРОЙКИ") {
+                actions.onSettings()
+            },
+            weightedParams()
+        )
+        bar.addView(
+            bottomButton("ⓘ", "О МАТИЛЬДЕ") {},
+            weightedParams()
+        )
 
         addView(
             bar,
@@ -494,6 +493,7 @@ class MatildaDashboard(
     fun setListening(listening: Boolean) {
         microphoneButton.text =
             if (listening) "◉" else "🎙"
+
         microphoneButton.setBackgroundColor(
             if (listening) violet else Color.rgb(49, 22, 83)
         )
