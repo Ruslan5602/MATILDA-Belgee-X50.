@@ -186,9 +186,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         setContentView(layout)
 
-        // Инициализация автомобильных команд
         initializeCarCommands()
-
         initializeTts()
         updateMicrophoneStatus()
         restoreSavedModel()
@@ -206,7 +204,7 @@ class MainActivity : Activity(), RecognitionListener {
                 LunarisCarController(applicationContext)
 
             val commandCount =
-                voiskCommandEngine?.size() ?: 0
+                voiskCommandEngine?.phraseCount() ?: 0
 
             Log.d(
                 TAG,
@@ -237,14 +235,63 @@ class MainActivity : Activity(), RecognitionListener {
     ): Boolean {
 
         val engine = voiskCommandEngine ?: return false
-        val controller = lunarisCarController ?: return false
 
-        val match = try {
-            engine.find(recognizedText)
+        val resolution = try {
+            engine.resolve(recognizedText)
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка поиска команды VOISK", e)
-            null
-        } ?: return false
+            return false
+        }
+
+        return when (resolution) {
+
+            is VoiskCommandEngine.Resolution.Found -> {
+                executeCarMatch(resolution.match)
+                true
+            }
+
+            is VoiskCommandEngine.Resolution.Ambiguous -> {
+
+                val candidates = resolution.candidates
+                    .distinctBy { it.code }
+
+                if (candidates.isEmpty()) {
+                    return false
+                }
+
+                val labels = candidates.map {
+                    "${it.phrase} (${it.code})"
+                }.toTypedArray()
+
+                handler.post {
+
+                    if (isFinishing || isDestroyed) {
+                        return@post
+                    }
+
+                    AlertDialog.Builder(this)
+                        .setTitle("Уточни автомобильную команду")
+                        .setItems(labels) { _, which ->
+                            if (which in candidates.indices) {
+                                executeCarMatch(candidates[which])
+                            }
+                        }
+                        .setNegativeButton("Отмена", null)
+                        .show()
+                }
+
+                true
+            }
+
+            VoiskCommandEngine.Resolution.NotFound -> false
+        }
+    }
+
+    private fun executeCarMatch(
+        match: VoiskCommandEngine.Match
+    ) {
+
+        val controller = lunarisCarController ?: return
 
         Log.d(
             TAG,
@@ -268,10 +315,10 @@ class MainActivity : Activity(), RecognitionListener {
 
                 speak(
                     "Я распознала автомобильную команду, " +
-                    "но пока не могу выполнить это действие."
+                        "но пока не могу выполнить это действие."
                 )
 
-                return true
+                return
             }
 
             Log.d(
@@ -281,12 +328,12 @@ class MainActivity : Activity(), RecognitionListener {
 
             resultText.text =
                 "Автомобильная команда: ${match.phrase}\n" +
-                "Отправлено сигналов: ${result.sent}"
+                    "Отправлено сигналов: ${result.sent}"
 
             speak(
                 "Команда отправлена. " +
-                "${result.description}. " +
-                "Проверь выполнение на автомобиле."
+                    "${result.description}. " +
+                    "Проверь выполнение на автомобиле."
             )
 
         } catch (e: Exception) {
@@ -302,11 +349,9 @@ class MainActivity : Activity(), RecognitionListener {
 
             speak(
                 "Не удалось отправить автомобильную команду. " +
-                "Подробности отображены на экране."
+                    "Подробности отображены на экране."
             )
         }
-
-        return true
     }
 
     // НАСТРОЙКИ GROQ
@@ -317,7 +362,7 @@ class MainActivity : Activity(), RecognitionListener {
             hint = "Вставь API-ключ Groq"
             inputType =
                 InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
             setText(getGroqApiKey())
         }
@@ -332,7 +377,7 @@ class MainActivity : Activity(), RecognitionListener {
             .setTitle("Настройки Матильды")
             .setMessage(
                 "Введи API-ключ Groq. " +
-                "Ключ будет сохранён на этом устройстве."
+                    "Ключ будет сохранён на этом устройстве."
             )
             .setView(container)
             .setPositiveButton("СОХРАНИТЬ") { _, _ ->
@@ -588,15 +633,9 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun respondToSpeech(recognizedText: String) {
 
-        // Сначала проверяем автомобильные команды.
-        // Они должны работать даже при включённом Groq.
-
         if (processCarCommand(recognizedText)) {
             return
         }
-
-        // Если автомобильная команда не найдена,
-        // используем обычную логику общения.
 
         if (getGroqApiKey().isNotBlank()) {
             askOnlineAI(recognizedText)
@@ -624,13 +663,13 @@ class MainActivity : Activity(), RecognitionListener {
 
             else ->
                 "Я услышала: $recognizedText. " +
-                "Для обычного разговора настрой онлайн-ИИ."
+                    "Для обычного разговора настрой онлайн-ИИ."
         }
 
         speak(answer)
     }
 
-    // ОНЛАЙН-ИИ GROQ С ПОДРОБНОЙ ДИАГНОСТИКОЙ
+    // ОНЛАЙН-ИИ GROQ
 
     private fun askOnlineAI(userText: String) {
 
@@ -675,12 +714,12 @@ class MainActivity : Activity(), RecognitionListener {
                         .put(
                             "content",
                             "Ты Матильда — дружелюбный русскоязычный " +
-                            "голосовой помощник автомобиля Belgee X50. " +
-                            "Отвечай естественно, понятно и по существу. " +
-                            "Говори по-русски. Предпочитай короткие ответы, " +
-                            "удобные для прослушивания за рулём. " +
-                            "Не утверждай, что выполнила автомобильную " +
-                            "команду, если фактически не управляла автомобилем."
+                                "голосовой помощник автомобиля Belgee X50. " +
+                                "Отвечай естественно, понятно и по существу. " +
+                                "Говори по-русски. Предпочитай короткие ответы, " +
+                                "удобные для прослушивания за рулём. " +
+                                "Не утверждай, что выполнила автомобильную " +
+                                "команду, если фактически не управляла автомобилем."
                         )
                 )
 
@@ -910,7 +949,7 @@ class MainActivity : Activity(), RecognitionListener {
 
                     speak(
                         "Не удалось получить ответ от онлайн-сервиса. " +
-                        "Подробности ошибки отображены на экране."
+                            "Подробности ошибки отображены на экране."
                     )
                 }
             }
@@ -1031,7 +1070,7 @@ class MainActivity : Activity(), RecognitionListener {
 
                         val rootPath =
                             extractDir.canonicalPath +
-                            File.separator
+                                File.separator
 
                         require(
                             outputFile.canonicalPath.startsWith(rootPath)
