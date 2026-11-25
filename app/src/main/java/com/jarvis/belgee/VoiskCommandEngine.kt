@@ -15,7 +15,11 @@ class VoiskCommandEngine(context: Context) {
         val code: String,
         val action: String,
         val actionCodes: List<Int>
-    )
+    ) {
+        // Совместимость с прежними компонентами проекта.
+        val codes: List<String>
+            get() = actionCodes.map { it.toString() }
+    }
 
     sealed class Resolution {
         data class Found(val match: Match) : Resolution()
@@ -29,6 +33,7 @@ class VoiskCommandEngine(context: Context) {
     }
 
     private val index: Map<String, List<Match>>
+
     private var skippedCount = 0
     private var loadError: String? = null
 
@@ -47,7 +52,7 @@ class VoiskCommandEngine(context: Context) {
         Log.d(
             TAG,
             "VOISK: фраз=${phraseCount()}, " +
-                "уникальных=${index.size}, " +
+                "уникальных=${uniquePhraseCount()}, " +
                 "пропущено=$skippedCount, " +
                 "ошибка=${loadError ?: "нет"}"
         )
@@ -104,6 +109,7 @@ class VoiskCommandEngine(context: Context) {
             "Нормализация: $normalized"
 
         Log.d(TAG, lastDiagnostic)
+
         return Resolution.Found(selected)
     }
 
@@ -170,6 +176,7 @@ class VoiskCommandEngine(context: Context) {
                 }
 
                 val codeParts = code.split('+')
+
                 val codes = codeParts.mapNotNull {
                     it.trim().toIntOrNull()
                 }
@@ -197,6 +204,7 @@ class VoiskCommandEngine(context: Context) {
 
             } catch (e: Exception) {
                 skippedCount++
+
                 Log.e(
                     TAG,
                     "Ошибка записи словаря №${i + 1}",
@@ -205,7 +213,9 @@ class VoiskCommandEngine(context: Context) {
             }
         }
 
-        return map
+        return map.mapValues { (_, matches) ->
+            matches.toList()
+        }
     }
 
     companion object {
@@ -299,21 +309,31 @@ class VoiskCommandEngine(context: Context) {
             var i = 0
 
             while (i < tokens.size) {
-                val number = numberWords[tokens[i]]
+                val firstNumber = numberWords[tokens[i]]
 
-                if (number != null) {
-                    var total = number
-                    var j = i + 1
+                if (firstNumber != null) {
+                    var total = 0
+                    var current = 0
+                    var j = i
 
                     while (
                         j < tokens.size &&
                         numberWords.containsKey(tokens[j])
                     ) {
-                        total += numberWords[tokens[j]]!!
+                        val valuePart = numberWords[tokens[j]]!!
+
+                        if (valuePart >= 100) {
+                            current += valuePart
+                            total += current
+                            current = 0
+                        } else {
+                            current += valuePart
+                        }
+
                         j++
                     }
 
-                    result.add(total.toString())
+                    result.add((total + current).toString())
                     i = j
                     continue
                 }
