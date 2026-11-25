@@ -1,4 +1,3 @@
-
 package com.jarvis.belgee
 
 import android.Manifest
@@ -161,7 +160,7 @@ class MainActivity : Activity(), RecognitionListener {
             .setTitle("Диагностика Матильды")
             .setMessage(
                 "$modelInfo\n$voiceInfo\n\n" +
-                "$controllerInfo\n\n$engineInfo"
+                    "$controllerInfo\n\n$engineInfo"
             )
             .setPositiveButton("ЗАКРЫТЬ", null)
             .show()
@@ -187,7 +186,7 @@ class MainActivity : Activity(), RecognitionListener {
 
             dashboard.updateController(
                 "Lunaris: контроллер инициализирован\n" +
-                "VOISK: $count фраз"
+                    "VOISK: $count фраз"
             )
 
         } catch (e: Exception) {
@@ -244,6 +243,7 @@ class MainActivity : Activity(), RecognitionListener {
                         .setNegativeButton("Отмена", null)
                         .show()
                 }
+
                 true
             }
 
@@ -254,11 +254,20 @@ class MainActivity : Activity(), RecognitionListener {
         }
     }
 
+    /**
+     * Выполнение команды VOISK через контроллер Lunaris.
+     *
+     * Контроллер принимает VoiskCommandEngine.Match,
+     * а результат DispatchResult? может быть null,
+     * если команда не поддерживается.
+     */
     private fun executeCarMatch(match: VoiskCommandEngine.Match) {
         val controller = lunarisCarController
 
         if (controller == null) {
-            resultText.text = "Автомобильный контроллер не инициализирован"
+            resultText.text =
+                "Автомобильный контроллер не инициализирован"
+
             speak("Автомобильный контроллер сейчас недоступен.")
             return
         }
@@ -268,68 +277,43 @@ class MainActivity : Activity(), RecognitionListener {
         )
 
         try {
-            val command = VehicleCommand(
-                phrase = match.phrase,
-                normalizedPhrase = match.normalized,
-                category = match.category,
-                code = match.code,
-                action = match.action,
-                actionCodes = match.actionCodes
-            )
+            val result = controller.execute(match)
 
-            if (!controller.canHandle(command)) {
+            if (result == null) {
                 resultText.text =
                     "Команда найдена, но не поддерживается контроллером\n\n" +
-                    "Фраза: ${match.phrase}\n" +
-                    "Код: ${match.code}\n" +
-                    "Действие: ${match.action}"
+                        "Фраза: ${match.phrase}\n" +
+                        "Код: ${match.code}\n" +
+                        "Действие: ${match.action}"
 
-                speak("Я распознала команду, но контроллер пока её не поддерживает.")
+                speak("Эта автомобильная команда пока не поддерживается.")
                 return
             }
 
-            val result = controller.execute(command)
-
             Log.d(
                 TAG,
-                "Результат: ${result.status}, " +
-                "sentCount=${result.sentCount}"
+                "Команда отправлена: ${result.sent}, " +
+                    "описание: ${result.description}"
             )
 
-            when (result.status) {
-                VehicleCommandStatus.SENT -> {
-                    resultText.text =
-                        "Команда найдена: ${match.phrase}\n" +
-                        "Код: ${match.code}\n" +
-                        "Отправлено сигналов: ${result.sentCount}\n" +
-                        "Контроллер: ${result.controllerId}\n\n" +
-                        "Отправка сигнала не подтверждает физическое выполнение."
+            resultText.text =
+                "Команда найдена: ${match.phrase}\n" +
+                    "Код: ${match.code}\n" +
+                    "Отправлено сигналов: ${result.sent}\n" +
+                    "Контроллер: Lunaris\n\n" +
+                    "Отправка сигнала не подтверждает физическое выполнение."
 
-                    speak(
-                        (result.description.ifBlank { "Сигнал отправлен" }) +
-                        ". Проверь выполнение на автомобиле."
-                    )
-                }
-
-                VehicleCommandStatus.UNSUPPORTED -> {
-                    resultText.text = "Команда не поддерживается\n${result.description}"
-                    speak("Эта автомобильная функция пока не поддерживается.")
-                }
-
-                VehicleCommandStatus.REJECTED -> {
-                    resultText.text = "Команда отклонена\n${result.description}"
-                    speak("Автомобильная команда отклонена.")
-                }
-
-                VehicleCommandStatus.FAILED -> {
-                    resultText.text = "Ошибка отправки команды\n${result.description}"
-                    speak("Не удалось отправить автомобильную команду.")
-                }
-            }
+            speak(
+                (result.description.ifBlank { "Сигнал отправлен" }) +
+                    ". Проверь выполнение на автомобиле."
+            )
 
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка выполнения автомобильной команды", e)
-            resultText.text = "Ошибка автомобильной команды:\n${e.message}"
+
+            resultText.text =
+                "Ошибка автомобильной команды:\n${e.message}"
+
             speak("Не удалось отправить автомобильную команду.")
         }
     }
@@ -341,7 +325,7 @@ class MainActivity : Activity(), RecognitionListener {
             hint = "Вставь API-ключ Groq"
             inputType =
                 InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
             setText(getGroqApiKey())
         }
@@ -433,17 +417,23 @@ class MainActivity : Activity(), RecognitionListener {
                     modelLoading = false
 
                     status.text = "Модель Vosk восстановлена"
-                    resultText.text = "Матильда готова. ZIP повторно выбирать не нужно."
+                    resultText.text =
+                        "Матильда готова. ZIP повторно выбирать не нужно."
+
                     dashboard.updateVosk("Vosk: модель загружена")
                 }
+
             } catch (e: Exception) {
                 restoredModel?.close()
                 Log.e(TAG, "Ошибка восстановления модели", e)
 
                 handler.post {
                     modelLoading = false
+
                     if (!isFinishing && !isDestroyed) {
-                        status.text = "Модель не восстановлена. Выбери ZIP повторно."
+                        status.text =
+                            "Модель не восстановлена. Выбери ZIP повторно."
+
                         dashboard.updateVosk("Ошибка загрузки модели")
                     }
                 }
@@ -458,7 +448,8 @@ class MainActivity : Activity(), RecognitionListener {
             if (result == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
 
-                val languageResult = engine.setLanguage(Locale("ru", "RU"))
+                val languageResult =
+                    engine.setLanguage(Locale("ru", "RU"))
 
                 if (
                     languageResult == TextToSpeech.LANG_MISSING_DATA ||
@@ -488,7 +479,10 @@ class MainActivity : Activity(), RecognitionListener {
                             finishSpeechWithError()
                         }
 
-                        override fun onError(utteranceId: String?, errorCode: Int) {
+                        override fun onError(
+                            utteranceId: String?,
+                            errorCode: Int
+                        ) {
                             Log.e(TAG, "Ошибка TTS: $errorCode")
                             finishSpeechWithError()
                         }
@@ -496,12 +490,18 @@ class MainActivity : Activity(), RecognitionListener {
                 )
 
                 dashboard.updateVosk(
-                    if (model != null) "Vosk: модель загружена\nTTS: готов"
-                    else "Vosk: ожидаю модель\nTTS: готов"
+                    if (model != null) {
+                        "Vosk: модель загружена\nTTS: готов"
+                    } else {
+                        "Vosk: ожидаю модель\nTTS: готов"
+                    }
                 )
 
-                if (model != null) status.text = "Матильда готова"
-                else if (!modelLoading) status.text = "Голос готов. Ожидаю модель Vosk"
+                if (model != null) {
+                    status.text = "Матильда готова"
+                } else if (!modelLoading) {
+                    status.text = "Голос готов. Ожидаю модель Vosk"
+                }
 
             } else {
                 ttsReady = false
@@ -522,6 +522,7 @@ class MainActivity : Activity(), RecognitionListener {
                     startRecognition()
                 }
             }, 500)
+
         } else {
             status.text = "Матильда готова"
         }
@@ -642,8 +643,8 @@ class MainActivity : Activity(), RecognitionListener {
                         .put(
                             "content",
                             "Ты Матильда — дружелюбный русскоязычный голосовой помощник Belgee X50. " +
-                            "Отвечай естественно и по существу. Не утверждай, что выполнила автомобильную команду, " +
-                            "если фактически не управляла автомобилем."
+                                "Отвечай естественно и по существу. Не утверждай, что выполнила автомобильную команду, " +
+                                "если фактически не управляла автомобилем."
                         )
                 )
 
@@ -667,28 +668,43 @@ class MainActivity : Activity(), RecognitionListener {
                     .put("temperature", 0.7)
                     .put("max_completion_tokens", 512)
 
-                connection = URL(GROQ_URL).openConnection() as HttpURLConnection
+                connection =
+                    URL(GROQ_URL).openConnection() as HttpURLConnection
+
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 20000
                 connection.readTimeout = 45000
                 connection.doOutput = true
 
-                connection.setRequestProperty("Authorization", "Bearer $apiKey")
-                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $apiKey"
+                )
+
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json; charset=UTF-8"
+                )
+
+                connection.setRequestProperty(
+                    "Accept",
+                    "application/json"
+                )
 
                 connection.outputStream.use {
                     it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
 
                 val responseCode = connection.responseCode
+
                 val stream = if (responseCode in 200..299) {
                     connection.inputStream
                 } else {
                     connection.errorStream
                 }
 
-                val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                val response =
+                    stream?.bufferedReader()?.use { it.readText() } ?: ""
 
                 if (responseCode !in 200..299) {
                     throw IllegalStateException(
@@ -710,19 +726,27 @@ class MainActivity : Activity(), RecognitionListener {
 
             } catch (e: Exception) {
                 Log.e(TAG, "Ошибка онлайн-ИИ", e)
-                errorMessage = e.message ?: "Неизвестная ошибка подключения"
+                errorMessage =
+                    e.message ?: "Неизвестная ошибка подключения"
+
             } finally {
                 connection?.disconnect()
             }
 
             handler.post {
                 aiRequestInProgress = false
+
                 if (isFinishing || isDestroyed) return@post
 
                 if (answer != null) {
                     synchronized(conversationHistory) {
-                        conversationHistory.add(ChatMessage("user", userText))
-                        conversationHistory.add(ChatMessage("assistant", answer!!))
+                        conversationHistory.add(
+                            ChatMessage("user", userText)
+                        )
+
+                        conversationHistory.add(
+                            ChatMessage("assistant", answer!!)
+                        )
 
                         while (conversationHistory.size > 12) {
                             conversationHistory.removeAt(0)
@@ -731,9 +755,12 @@ class MainActivity : Activity(), RecognitionListener {
 
                     resultText.text = answer
                     speak(answer!!)
+
                 } else {
                     status.text = "Ошибка онлайн-ИИ"
-                    resultText.text = errorMessage ?: "Неизвестная ошибка"
+                    resultText.text =
+                        errorMessage ?: "Неизвестная ошибка"
+
                     speak("Не удалось получить ответ от онлайн-сервиса.")
                 }
             }
@@ -752,6 +779,7 @@ class MainActivity : Activity(), RecognitionListener {
             } else {
                 "Русская модель загружена. Матильда готова"
             }
+
         } else {
             status.text = "Необходимо разрешение микрофона"
         }
@@ -774,7 +802,10 @@ class MainActivity : Activity(), RecognitionListener {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if (requestCode == MODEL_FILE_REQUEST_CODE && resultCode == RESULT_OK) {
+        if (
+            requestCode == MODEL_FILE_REQUEST_CODE &&
+            resultCode == RESULT_OK
+        ) {
             data?.data?.let { installModel(it) }
         }
     }
@@ -795,6 +826,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         model = null
         modelLoading = true
+
         status.text = "Установка голосовой модели..."
         dashboard.updateVosk("Vosk: установка модели")
 
@@ -805,7 +837,9 @@ class MainActivity : Activity(), RecognitionListener {
                 val zipFile = File(cacheDir, "vosk-model.zip")
 
                 contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Не удалось открыть ZIP" }
+                    requireNotNull(input) {
+                        "Не удалось открыть ZIP"
+                    }
 
                     FileOutputStream(zipFile).use { output ->
                         input.copyTo(output)
@@ -813,25 +847,33 @@ class MainActivity : Activity(), RecognitionListener {
                 }
 
                 val extractDir = File(filesDir, "vosk_extract")
+
                 deleteDirectory(extractDir)
                 extractDir.mkdirs()
 
                 var totalSize = 0L
 
-                ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+                ZipInputStream(
+                    zipFile.inputStream().buffered()
+                ).use { zip ->
+
                     var entry = zip.nextEntry
 
                     while (entry != null) {
                         val outputFile = File(extractDir, entry.name)
 
-                        val rootPath = extractDir.canonicalPath + File.separator
+                        val rootPath =
+                            extractDir.canonicalPath + File.separator
 
-                        require(outputFile.canonicalPath.startsWith(rootPath)) {
+                        require(
+                            outputFile.canonicalPath.startsWith(rootPath)
+                        ) {
                             "Недопустимый путь внутри ZIP"
                         }
 
                         if (entry.isDirectory) {
                             outputFile.mkdirs()
+
                         } else {
                             outputFile.parentFile?.mkdirs()
 
@@ -840,11 +882,14 @@ class MainActivity : Activity(), RecognitionListener {
 
                                 while (true) {
                                     val count = zip.read(buffer)
+
                                     if (count == -1) break
 
                                     totalSize += count
 
-                                    require(totalSize <= MAX_UNPACKED_SIZE) {
+                                    require(
+                                        totalSize <= MAX_UNPACKED_SIZE
+                                    ) {
                                         "Размер модели слишком большой"
                                     }
 
@@ -859,7 +904,9 @@ class MainActivity : Activity(), RecognitionListener {
                 }
 
                 val directory = findModelDirectory(extractDir)
-                    ?: throw IllegalStateException("Папка модели Vosk не найдена")
+                    ?: throw IllegalStateException(
+                        "Папка модели Vosk не найдена"
+                    )
 
                 loadedModel = Model(directory.absolutePath)
                 zipFile.delete()
@@ -878,16 +925,21 @@ class MainActivity : Activity(), RecognitionListener {
 
                     status.text = "Русская модель Vosk загружена"
                     resultText.text = "Матильда готова слушать"
+
                     dashboard.updateVosk("Vosk: модель загружена")
                 }
 
             } catch (e: Exception) {
                 loadedModel?.close()
+
                 Log.e(TAG, "Ошибка установки модели", e)
 
                 handler.post {
                     modelLoading = false
-                    status.text = "Ошибка установки модели:\n${e.message}"
+
+                    status.text =
+                        "Ошибка установки модели:\n${e.message}"
+
                     dashboard.updateVosk("Ошибка установки модели")
                 }
             }
@@ -907,6 +959,7 @@ class MainActivity : Activity(), RecognitionListener {
         for (child in children) {
             if (child.isDirectory) {
                 val found = findModelDirectory(child)
+
                 if (found != null) return found
             }
         }
@@ -917,9 +970,13 @@ class MainActivity : Activity(), RecognitionListener {
     private fun deleteDirectory(directory: File) {
         if (directory.exists()) {
             directory.listFiles()?.forEach {
-                if (it.isDirectory) deleteDirectory(it)
-                else it.delete()
+                if (it.isDirectory) {
+                    deleteDirectory(it)
+                } else {
+                    it.delete()
+                }
             }
+
             directory.delete()
         }
     }
@@ -984,9 +1041,15 @@ class MainActivity : Activity(), RecognitionListener {
         try {
             handlingResult = false
 
-            newRecognizer = Recognizer(currentModel, SAMPLE_RATE)
+            newRecognizer = Recognizer(
+                currentModel,
+                SAMPLE_RATE
+            )
 
-            val newService = SpeechService(newRecognizer, SAMPLE_RATE)
+            val newService = SpeechService(
+                newRecognizer,
+                SAMPLE_RATE
+            )
 
             recognizer = newRecognizer
             speechService = newService
@@ -994,7 +1057,9 @@ class MainActivity : Activity(), RecognitionListener {
             val started = newService.startListening(this)
 
             if (!started) {
-                throw IllegalStateException("Vosk не смог запустить распознавание")
+                throw IllegalStateException(
+                    "Vosk не смог запустить распознавание"
+                )
             }
 
             status.text = "Матильда слушает... Говори по-русски"
@@ -1004,6 +1069,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка запуска распознавания", e)
+
             releaseRecognizer()
 
             try {
@@ -1058,6 +1124,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onResult(hypothesis: String) {
         val text = extractText(hypothesis, "text")
+
         if (text.isBlank()) return
 
         handler.post {
@@ -1067,12 +1134,15 @@ class MainActivity : Activity(), RecognitionListener {
                 isSpeaking ||
                 handlingResult ||
                 aiRequestInProgress
-            ) return@post
+            ) {
+                return@post
+            }
 
             handlingResult = true
             resultText.text = text
 
             Log.d(TAG, "Распознано: $text")
+
             respondToSpeech(text)
         }
     }
@@ -1082,7 +1152,11 @@ class MainActivity : Activity(), RecognitionListener {
 
         if (text.isNotBlank()) {
             handler.post {
-                if (!isFinishing && !isDestroyed && !handlingResult) {
+                if (
+                    !isFinishing &&
+                    !isDestroyed &&
+                    !handlingResult
+                ) {
                     resultText.text = text
                 }
             }
@@ -1095,9 +1169,12 @@ class MainActivity : Activity(), RecognitionListener {
 
             resumeAfterSpeech = false
             handlingResult = false
+
             releaseRecognizer()
 
-            status.text = "Ошибка распознавания:\n${exception.message}"
+            status.text =
+                "Ошибка распознавания:\n${exception.message}"
+
             dashboard.setListening(false)
         }
     }
