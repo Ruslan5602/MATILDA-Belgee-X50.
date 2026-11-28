@@ -6,12 +6,6 @@ import android.content.Intent
 import android.provider.Settings
 import kotlin.math.roundToInt
 
-/**
- * Передача команд VOISK в LunarisApp.
- *
- * Отправка Broadcast подтверждает только передачу сигнала Android.
- * Она не подтверждает физическое исполнение команды автомобилем.
- */
 class LunarisCarController(context: Context) {
 
     private val appContext = context.applicationContext
@@ -22,407 +16,454 @@ class LunarisCarController(context: Context) {
     )
 
     private data class CarAction(
-        val action: String,
-        val intExtras: Map<String, Int> = emptyMap(),
-        val floatExtras: Map<String, Float> = emptyMap()
+        val intentAction: String,
+        val extras: Map<String, Any> = emptyMap()
     )
 
+    companion object {
+        private const val LUNARIS_PACKAGE = "ru.mark99.carapp"
+        private const val FUNC = "ru.mark99.carapp.func"
+        private const val CLIMAT = "$FUNC.climat"
+        private const val CURRENT_TEMP_KEY =
+            "ru.mark99.prop.climat.current_temp"
+    }
+
     /**
-     * Сначала формируются и проверяются все действия.
-     * Если хотя бы один код неизвестен, ничего не отправляется.
+     * Отправляет команду Lunaris.
+     *
+     * Отправка broadcast означает только передачу сигнала.
+     * Она не подтверждает физическое выполнение команды автомобилем.
      */
     fun execute(match: VoiskCommandEngine.Match): DispatchResult? {
-        val codes = match.actionCodes
+        val codes = match.actionCodes.ifEmpty {
+            match.code
+                .split("+")
+                .mapNotNull { it.trim().toIntOrNull() }
+        }
+
         if (codes.isEmpty()) return null
 
         val actions = mutableListOf<CarAction>()
 
         for (code in codes) {
-            val mapped = actionsFor(code.toString()) ?: return null
+            val mapped = actionsFor(code) ?: return null
             actions.addAll(mapped)
         }
 
         if (actions.isEmpty()) return null
 
-        actions.forEach { command ->
-            val intent = Intent(command.action).apply {
-                setPackage(LUNARIS_PACKAGE)
+        var sent = 0
 
-                command.intExtras.forEach { (key, value) ->
-                    putExtra(key, value)
+        return try {
+            for (action in actions) {
+                val intent = Intent(action.intentAction).apply {
+                    setPackage(LUNARIS_PACKAGE)
+
+                    action.extras.forEach { (key, value) ->
+                        when (value) {
+                            is Int -> putExtra(key, value)
+                            is Float -> putExtra(key, value)
+                            is Long -> putExtra(key, value)
+                            is String -> putExtra(key, value)
+                            is Boolean -> putExtra(key, value)
+                        }
+                    }
                 }
 
-                command.floatExtras.forEach { (key, value) ->
-                    putExtra(key, value)
-                }
+                appContext.sendBroadcast(intent)
+                sent++
             }
 
-            appContext.sendBroadcast(intent)
+            DispatchResult(
+                sent = sent,
+                description = "Сигнал передан Lunaris: $sent"
+            )
+        } catch (e: Exception) {
+            DispatchResult(
+                sent = sent,
+                description = if (sent > 0) {
+                    "Передано сигналов: $sent. Ошибка: ${e.message}"
+                } else {
+                    "Не удалось передать сигнал Lunaris: ${e.message}"
+                }
+            )
         }
-
-        return DispatchResult(
-            sent = actions.size,
-            description = match.action.ifBlank {
-                "Команда передана в Lunaris"
-            }
-        )
     }
 
-    private fun actionsFor(code: String): List<CarAction>? {
+    private fun actionsFor(code: Int): List<CarAction>? {
 
-        fun one(
-            action: String,
-            extras: Map<String, Int> = emptyMap()
-        ) = listOf(CarAction(action, extras))
-
-        fun climate(name: String, enabled: Int) =
-            one(
-                "$CLIMAT.$name",
-                mapOf("enabled" to enabled)
-            )
-
-        fun heater(name: String, enabled: Boolean) =
-            one(
-                "$FUNC.$name.${if (enabled) "enable" else "disable"}"
-            )
-
-        // Окна: windowId 0 — водитель, 1 — пассажир,
+        // Окна: 0 — водитель, 1 — пассажир,
         // 2 — заднее левое, 3 — заднее правое.
-        val window = when (code) {
-            "500" -> 0 to 0
-            "510" -> 0 to 10
-            "525" -> 0 to 25
-            "550" -> 0 to 50
-            "599" -> 0 to 100
 
-            "600" -> 1 to 0
-            "610" -> 1 to 10
-            "625" -> 1 to 25
-            "650" -> 1 to 50
-            "699" -> 1 to 100
-
-            "700" -> 2 to 0
-            "710" -> 2 to 10
-            "725" -> 2 to 25
-            "750" -> 2 to 50
-            "799" -> 2 to 100
-
-            "800" -> 3 to 0
-            "810" -> 3 to 10
-            "825" -> 3 to 25
-            "850" -> 3 to 50
-            "899" -> 3 to 100
-
-            else -> null
-        }
-
-        if (window != null) {
-            return one(
-                ACTION_WINDOW,
-                mapOf(
-                    "windowId" to window.first,
-                    "value" to window.second
-                )
-            )
-        }
+        windowAction(code, 0)?.let { return listOf(it) }
+        windowAction(code, 1)?.let { return listOf(it) }
+        windowAction(code, 2)?.let { return listOf(it) }
+        windowAction(code, 3)?.let { return listOf(it) }
 
         // Люк.
+
         when (code) {
-            "12" -> return one(
-                ACTION_SUNROOF_STATE,
-                mapOf("state" to 0)
+            11 -> return listOf(
+                action("$FUNC.sunroof.state", "state" to 1)
             )
 
-            "21" -> return one(
-                ACTION_SUNROOF_STATE,
-                mapOf("state" to 2)
+            12 -> return listOf(
+                action("$FUNC.sunroof.state", "state" to 0)
             )
 
-            "11" -> return one(
-                ACTION_SUNROOF_STATE,
-                mapOf("state" to 1)
+            21 -> return listOf(
+                action("$FUNC.sunroof.state", "state" to 2)
             )
 
-            "9010" -> return one(
-                ACTION_SUNROOF,
-                mapOf("value" to 10)
+            9010 -> return listOf(
+                action("$FUNC.sunroof", "value" to 10)
             )
 
-            "9025" -> return one(
-                ACTION_SUNROOF,
-                mapOf("value" to 25)
+            9025 -> return listOf(
+                action("$FUNC.sunroof", "value" to 25)
             )
 
-            "9050" -> return one(
-                ACTION_SUNROOF,
-                mapOf("value" to 50)
+            9050 -> return listOf(
+                action("$FUNC.sunroof", "value" to 50)
             )
         }
 
         // Солнцезащитная шторка.
+
         when (code) {
-            "102" -> return one(
-                ACTION_ROLLSHADE,
-                mapOf("value" to 0)
+            101 -> return listOf(
+                action("$FUNC.rollshade", "value" to 100)
             )
 
-            "1010" -> return one(
-                ACTION_ROLLSHADE,
-                mapOf("value" to 10)
+            102 -> return listOf(
+                action("$FUNC.rollshade", "value" to 0)
             )
 
-            "1025" -> return one(
-                ACTION_ROLLSHADE,
-                mapOf("value" to 25)
+            1010 -> return listOf(
+                action("$FUNC.rollshade", "value" to 10)
             )
 
-            "1050" -> return one(
-                ACTION_ROLLSHADE,
-                mapOf("value" to 50)
+            1025 -> return listOf(
+                action("$FUNC.rollshade", "value" to 25)
             )
 
-            "101" -> return one(
-                ACTION_ROLLSHADE,
-                mapOf("value" to 100)
+            1050 -> return listOf(
+                action("$FUNC.rollshade", "value" to 50)
             )
         }
 
-        // Подогрев руля.
-        when (code) {
-            "33" -> return heater("wheelheat", false)
-            "35" -> return heater("wheelheat", true)
-        }
+        // Отдельные обогревы.
 
-        // Подогрев форсунок.
         when (code) {
-            "43" -> return heater("nozzleheat", false)
-            "45" -> return heater("nozzleheat", true)
-        }
+            33 -> return listOf(heater("wheelheat", false))
+            35 -> return listOf(heater("wheelheat", true))
 
-        // Подогрев зоны дворников.
-        when (code) {
-            "53" -> return heater("windshieldheat", false)
-            "55" -> return heater("windshieldheat", true)
-        }
+            43 -> return listOf(heater("nozzleheat", false))
+            45 -> return listOf(heater("nozzleheat", true))
 
-        // Обогрев заднего стекла и зеркал.
-        when (code) {
-            "63" -> return heater("defrostrear", false)
-            "65" -> return heater("defrostrear", true)
-        }
+            53 -> return listOf(heater("windshieldheat", false))
+            55 -> return listOf(heater("windshieldheat", true))
 
-        // Все четыре документированных внешних подогрева.
-        when (code) {
-            "73" -> return listOf(
-                heater("wheelheat", false).first(),
-                heater("nozzleheat", false).first(),
-                heater("windshieldheat", false).first(),
-                heater("defrostrear", false).first()
+            63 -> return listOf(heater("defrostrear", false))
+            65 -> return listOf(heater("defrostrear", true))
+
+            // Все поддерживаемые дополнительные обогревы.
+            // Обогрев сидений управляется отдельными командами.
+
+            73 -> return listOf(
+                heater("wheelheat", false),
+                heater("nozzleheat", false),
+                heater("windshieldheat", false),
+                heater("defrostrear", false)
             )
 
-            "75" -> return listOf(
-                heater("wheelheat", true).first(),
-                heater("nozzleheat", true).first(),
-                heater("windshieldheat", true).first(),
-                heater("defrostrear", true).first()
+            75 -> return listOf(
+                heater("wheelheat", true),
+                heater("nozzleheat", true),
+                heater("windshieldheat", true),
+                heater("defrostrear", true)
             )
         }
 
-        // Дефрост переднего стекла.
+        // Свежий воздух / рециркуляция.
+        // 93 — выключить свежий воздух,
+        // 95 и 405 — включить свежий воздух.
+
         when (code) {
-            "143" -> return heater("defrostfront", false)
-            "145" -> return heater("defrostfront", true)
+            93 -> return listOf(
+                climateAction("cycle", true)
+            )
+
+            95, 405 -> return listOf(
+                climateAction("cycle", false)
+            )
         }
 
-        // Климатическая установка.
+        // Общий климат.
+
         when (code) {
-            "113" -> return climate("state", 0)
-            "115" -> return climate("state", 1)
+            113 -> return listOf(climateAction("state", false))
+            115 -> return listOf(climateAction("state", true))
 
-            "123" -> return climate("auto", 0)
-            "125" -> return climate("auto", 1)
+            123 -> return listOf(climateAction("auto", false))
+            125 -> return listOf(climateAction("auto", true))
 
-            "133" -> return climate("cycle", 0)
-            "135" -> return climate("cycle", 1)
+            133 -> return listOf(climateAction("cycle", false))
+            135 -> return listOf(climateAction("cycle", true))
 
-            "293" -> return climate("ac", 0)
-            "295" -> return climate("ac", 1)
+            293 -> return listOf(climateAction("ac", false))
+            295 -> return listOf(climateAction("ac", true))
 
-            "303" -> return climate("ac_max", 0)
-            "305" -> return climate("ac_max", 1)
+            303 -> return listOf(climateAction("ac_max", false))
+            305 -> return listOf(climateAction("ac_max", true))
         }
 
-        // Свежий воздух = выключенная рециркуляция.
-        // Проветривание и свежий воздух используют один механизм.
+        // Обдув лобового стекла.
+
         when (code) {
-            "93" -> return climate("cycle", 1)
-            "95", "405" -> return climate("cycle", 0)
+            143 -> return listOf(
+                heater("defrostfront", false)
+            )
+
+            145 -> return listOf(
+                heater("defrostfront", true)
+            )
         }
 
-        // Направление обдува.
+        // Направление воздушного потока.
+        // 0 — стекло, 1 — лицо, 2 — ноги,
+        // 3 — лицо + ноги, 5 — стекло + ноги.
+
         val flowMode = when (code) {
-            "175" -> 0 // Лобовое стекло
-            "165" -> 1 // Лицо
-            "155" -> 2 // Ноги
-            "365" -> 3 // Лицо + ноги
-            "185" -> 5 // Стекло + ноги
+            175 -> 0
+            165 -> 1
+            155 -> 2
+            365 -> 3
+            185 -> 5
             else -> null
         }
 
         if (flowMode != null) {
-            return one(
-                "$CLIMAT.flow_mode",
-                mapOf("value" to flowMode)
+            return listOf(
+                action(
+                    "$CLIMAT.flow_mode",
+                    "value" to flowMode
+                )
             )
         }
 
-        // Скорость вентилятора 1–8.
-        val fanSpeed = when (code) {
-            "215" -> 1
-            "225" -> 2
-            "235" -> 3
-            "245" -> 4
-            "255" -> 5
-            "265" -> 6
-            "275" -> 7
-            "285" -> 8
-            else -> null
+        // Скорость вентилятора: уровни 1–8.
+
+        if (code in 215..285 && (code - 215) % 10 == 0) {
+            val level = (code - 215) / 10 + 1
+
+            if (level in 1..8) {
+                return listOf(
+                    action(
+                        "$CLIMAT.fan_speed",
+                        "value" to level
+                    )
+                )
+            }
         }
 
-        if (fanSpeed != null) {
-            return one(
-                "$CLIMAT.fan_speed",
-                mapOf("value" to fanSpeed)
-            )
-        }
+        // Изменение температуры относительно текущей.
 
-        // Точная температура.
-        val exactTemperature = when (code) {
-            "917" -> 17f
-            "920" -> 20f
-            "923" -> 23f
-            "926" -> 26f
-            "929" -> 29f
-            "932" -> 32f
-            else -> null
-        }
-
-        if (exactTemperature != null) {
-            return temperatureAction(exactTemperature)
-        }
-
-        // Изменение температуры относительно текущего значения.
         val temperatureDelta = when (code) {
-            "956" -> 0.5f
-            "957" -> -0.5f
-            "316" -> 1f
-            "317" -> -1f
-            "326" -> 2f
-            "327" -> -2f
-            "336" -> 4f
-            "337" -> -4f
+            316 -> 1.0f
+            317 -> -1.0f
+
+            326 -> 2.0f
+            327 -> -2.0f
+
+            336 -> 4.0f
+            337 -> -4.0f
+
+            956 -> 0.5f
+            957 -> -0.5f
+
             else -> null
         }
 
         if (temperatureDelta != null) {
-            val current = readCurrentTemperature() ?: return null
-            val updated = (current + temperatureDelta)
-                .coerceIn(17f, 32f)
-
-            val rounded = (updated * 2f).roundToInt() / 2f
-            return temperatureAction(rounded)
+            return relativeTemperatureAction(temperatureDelta)
         }
 
-        // Подогрев сидений.
-        // posId: 1 — водитель, 4 — пассажир.
-        // value: 0 — выкл, 1 — минимум, 2 — средний, 3 — максимум.
-        when (code) {
-            "380" -> return seatHeat(1, 0)
-            "381" -> return seatHeat(1, 1)
-            "382" -> return seatHeat(1, 2)
-            "383" -> return seatHeat(1, 3)
+        // Установка конкретной температуры.
 
-            "390" -> return seatHeat(4, 0)
-            "391" -> return seatHeat(4, 1)
-            "392" -> return seatHeat(4, 2)
-            "393" -> return seatHeat(4, 3)
+        val absoluteTemperature = when (code) {
+            917 -> 17.0f
+            920 -> 20.0f
+            923 -> 23.0f
+            926 -> 26.0f
+            929 -> 29.0f
+            932 -> 32.0f
+            else -> null
+        }
+
+        if (absoluteTemperature != null) {
+            return listOf(
+                action(
+                    "$CLIMAT.temp",
+                    "value" to absoluteTemperature
+                )
+            )
+        }
+
+        // Обогрев водительского сиденья.
+
+        when (code) {
+            380 -> return listOf(seatHeat(posId = 1, level = 0))
+            381 -> return listOf(seatHeat(posId = 1, level = 1))
+            382 -> return listOf(seatHeat(posId = 1, level = 2))
+            383 -> return listOf(seatHeat(posId = 1, level = 3))
+        }
+
+        // Обогрев пассажирского сиденья.
+
+        when (code) {
+            390 -> return listOf(seatHeat(posId = 4, level = 0))
+            391 -> return listOf(seatHeat(posId = 4, level = 1))
+            392 -> return listOf(seatHeat(posId = 4, level = 2))
+            393 -> return listOf(seatHeat(posId = 4, level = 3))
         }
 
         // Дневные ходовые огни.
+
         when (code) {
-            "973" -> return heater("drl", false)
-            "975" -> return heater("drl", true)
+            973 -> return listOf(
+                action("$FUNC.drl.disable")
+            )
+
+            975 -> return listOf(
+                action("$FUNC.drl.enable")
+            )
         }
 
-        // Неизвестные коды, в том числе ячейки приложений
-        // 1001–1005, не отправляются в Lunaris.
+        // Неизвестные коды не отправляем.
+
         return null
     }
 
-    private fun seatHeat(posId: Int, value: Int): List<CarAction> {
-        return listOf(
-            CarAction(
-                ACTION_SEAT_HEAT,
-                mapOf(
-                    "posId" to posId,
-                    "value" to value
-                )
-            )
-        )
-    }
+    private fun windowAction(
+        code: Int,
+        windowId: Int
+    ): CarAction? {
 
-    private fun temperatureAction(value: Float): List<CarAction> {
-        return listOf(
-            CarAction(
-                ACTION_CLIMAT_TEMP,
-                floatExtras = mapOf("value" to value)
-            )
-        )
-    }
-
-    private fun readCurrentTemperature(): Float? {
-        return try {
-            val value = Settings.Global.getFloat(
-                appContext.contentResolver,
-                KEY_CURRENT_TEMPERATURE,
-                Float.NaN
-            )
-
-            if (value.isFinite() && value in 17f..32f) {
-                value
-            } else {
-                null
+        val value = when (windowId) {
+            0 -> when (code) {
+                500 -> 0
+                510 -> 10
+                525 -> 25
+                550 -> 50
+                599 -> 100
+                else -> null
             }
-        } catch (_: Exception) {
-            null
-        }
+
+            1 -> when (code) {
+                600 -> 0
+                610 -> 10
+                625 -> 25
+                650 -> 50
+                699 -> 100
+                else -> null
+            }
+
+            2 -> when (code) {
+                700 -> 0
+                710 -> 10
+                725 -> 25
+                750 -> 50
+                799 -> 100
+                else -> null
+            }
+
+            3 -> when (code) {
+                800 -> 0
+                810 -> 10
+                825 -> 25
+                850 -> 50
+                899 -> 100
+                else -> null
+            }
+
+            else -> null
+        } ?: return null
+
+        return action(
+            "$FUNC.window",
+            "windowId" to windowId,
+            "value" to value
+        )
     }
 
-    companion object {
-        private const val LUNARIS_PACKAGE = "ru.mark99.carapp"
+    private fun relativeTemperatureAction(
+        delta: Float
+    ): List<CarAction>? {
 
-        private const val FUNC = "ru.mark99.carapp.func"
-        private const val CLIMAT = "$FUNC.climat"
+        val current = Settings.Global.getFloat(
+            appContext.contentResolver,
+            CURRENT_TEMP_KEY,
+            Float.NaN
+        )
 
-        private const val ACTION_WINDOW =
-            "$FUNC.window"
+        // Если текущая температура недоступна,
+        // не отправляем приблизительную команду.
 
-        private const val ACTION_SUNROOF =
-            "$FUNC.sunroof"
+        if (current.isNaN() || current < 17.0f || current > 32.0f) {
+            return null
+        }
 
-        private const val ACTION_SUNROOF_STATE =
-            "$FUNC.sunroof.state"
+        val target = (current + delta)
+            .coerceIn(17.0f, 32.0f)
 
-        private const val ACTION_ROLLSHADE =
-            "$FUNC.rollshade"
+        val rounded = (target * 2f).roundToInt() / 2f
 
-        private const val ACTION_SEAT_HEAT =
-            "$CLIMAT.seatheat"
+        return listOf(
+            action(
+                "$CLIMAT.temp",
+                "value" to rounded
+            )
+        )
+    }
 
-        private const val ACTION_CLIMAT_TEMP =
-            "$CLIMAT.temp"
+    private fun seatHeat(
+        posId: Int,
+        level: Int
+    ): CarAction {
+        return action(
+            "$CLIMAT.seatheat",
+            "posId" to posId,
+            "value" to level
+        )
+    }
 
-        private const val KEY_CURRENT_TEMPERATURE =
-            "ru.mark99.prop.climat.current_temp"
+    private fun heater(
+        name: String,
+        enabled: Boolean
+    ): CarAction {
+        val operation = if (enabled) "enable" else "disable"
+
+        return action("$FUNC.$name.$operation")
+    }
+
+    private fun climateAction(
+        name: String,
+        enabled: Boolean
+    ): CarAction {
+        return action(
+            "$CLIMAT.$name",
+            "enabled" to if (enabled) 1 else 0
+        )
+    }
+
+    private fun action(
+        intentAction: String,
+        vararg extras: Pair<String, Any>
+    ): CarAction {
+        return CarAction(
+            intentAction = intentAction,
+            extras = extras.toMap()
+        )
     }
 }
