@@ -2,10 +2,7 @@
 package com.jarvis.belgee
 
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -14,9 +11,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.os.Handler
-import android.os.Looper
-import kotlin.math.sin
 
 class MatildaDashboard(
     context: Context,
@@ -47,7 +41,7 @@ class MatildaDashboard(
     private lateinit var controllerView: TextView
     private lateinit var commandView: TextView
 
-    private lateinit var avatar: AnimatedMatildaView
+    private lateinit var avatar: MatildaAvatarView
 
     val statusTextView: TextView
         get() = statusView
@@ -177,7 +171,7 @@ class MatildaDashboard(
             )
         }
 
-        avatar = AnimatedMatildaView(context)
+        avatar = MatildaAvatarView(context)
 
         stage.addView(
             avatar,
@@ -477,13 +471,24 @@ class MatildaDashboard(
 
         val lower = value.lowercase()
 
-        when {
-            lower.contains("слуш") -> avatar.setState(AvatarState.LISTENING)
-            lower.contains("дума") -> avatar.setState(AvatarState.THINKING)
-            lower.contains("отвеч") || lower.contains("говор") ->
-                avatar.setState(AvatarState.SPEAKING)
-            else -> avatar.setState(AvatarState.IDLE)
+        val state = when {
+            lower.contains("слуш") ->
+                MatildaAvatarState.LISTENING
+
+            lower.contains("дума") ||
+            lower.contains("обработ") ->
+                MatildaAvatarState.THINKING
+
+            lower.contains("отвеч") ||
+            lower.contains("говор") ||
+            lower.contains("произнос") ->
+                MatildaAvatarState.SPEAKING
+
+            else ->
+                MatildaAvatarState.IDLE
         }
+
+        avatar.setState(state)
     }
 
     fun updateResult(value: String) {
@@ -509,222 +514,21 @@ class MatildaDashboard(
             100
         )
 
-        avatar.setState(
-            if (listening) AvatarState.LISTENING
-            else AvatarState.IDLE
-        )
+        if (listening) {
+            avatar.setState(MatildaAvatarState.LISTENING)
+        } else if (avatar.getState() == MatildaAvatarState.LISTENING) {
+            avatar.setState(MatildaAvatarState.IDLE)
+        }
     }
 
     override fun onDetachedFromWindow() {
-        avatar.stopAnimation()
+        if (::avatar.isInitialized) {
+            avatar.stopAnimation()
+        }
         super.onDetachedFromWindow()
     }
 
     private fun dp(value: Int): Int {
         return (value * resources.displayMetrics.density).toInt()
-    }
-}
-
-private enum class AvatarState {
-    IDLE,
-    LISTENING,
-    THINKING,
-    SPEAKING
-}
-
-/**
- * Процедурная анимация персонажа.
- * Не является реалистичной 3D-моделью.
- */
-private class AnimatedMatildaView(
-    context: Context
-) : View(context) {
-
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val handler = Handler(Looper.getMainLooper())
-
-    private var frame = 0
-    private var state = AvatarState.IDLE
-    private var running = true
-    private var blink = 0f
-
-    private val animation = object : Runnable {
-        override fun run() {
-            if (!running || !isAttachedToWindow) return
-
-            frame++
-
-            blink = if (frame % 35 in 0..2) {
-                1f - (frame % 35) / 2f
-            } else {
-                0f
-            }
-
-            invalidate()
-            handler.postDelayed(this, 80)
-        }
-    }
-
-    init {
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        handler.post(animation)
-    }
-
-    fun setState(newState: AvatarState) {
-        state = newState
-        invalidate()
-    }
-
-    fun stopAnimation() {
-        running = false
-        handler.removeCallbacks(animation)
-    }
-
-    private fun color(r: Int, g: Int, b: Int): Int =
-        Color.rgb(r, g, b)
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-
-        val w = width.toFloat()
-        val h = height.toFloat()
-
-        if (w <= 0f || h <= 0f) return
-
-        val scale = minOf(w / 260f, h / 420f)
-
-        val breathing = sin(frame * 0.08).toFloat() * 2.0f
-        val sway = when (state) {
-            AvatarState.LISTENING -> sin(frame * 0.06).toFloat() * 2f
-            AvatarState.THINKING -> sin(frame * 0.04).toFloat() * 3f
-            else -> sin(frame * 0.025).toFloat()
-        }
-
-        canvas.save()
-        canvas.translate(w / 2f, h / 2f)
-        canvas.scale(scale, scale)
-        canvas.translate(sway, breathing)
-
-        // Ореол
-        paint.style = Paint.Style.FILL
-        paint.color = color(17, 27, 39)
-        canvas.drawCircle(0f, -15f, 115f, paint)
-
-        // Тень под ногами
-        paint.color = color(8, 12, 18)
-        canvas.drawOval(-64f, 184f, 64f, 202f, paint)
-
-        // Волосы сзади
-        paint.color = color(24, 29, 37)
-        canvas.drawOval(-39f, -184f, 40f, -70f, paint)
-
-        // Ноги
-        paint.color = color(31, 39, 50)
-        paint.strokeWidth = 20f
-        paint.strokeCap = Paint.Cap.ROUND
-        canvas.drawLine(-15f, 83f, -20f, 183f, paint)
-        canvas.drawLine(15f, 83f, 20f, 183f, paint)
-
-        // Обувь
-        paint.style = Paint.Style.FILL
-        paint.color = color(15, 21, 29)
-        canvas.drawOval(-42f, 177f, -8f, 192f, paint)
-        canvas.drawOval(8f, 177f, 42f, 192f, paint)
-
-        // Туловище
-        paint.color = color(37, 46, 59)
-
-        val body = Path().apply {
-            moveTo(-12f, -82f)
-            lineTo(-34f, -69f)
-            lineTo(-49f, 25f)
-            lineTo(-29f, 38f)
-            lineTo(-22f, -28f)
-            lineTo(-27f, 88f)
-            lineTo(27f, 88f)
-            lineTo(22f, -28f)
-            lineTo(29f, 38f)
-            lineTo(49f, 25f)
-            lineTo(34f, -69f)
-            lineTo(12f, -82f)
-            close()
-        }
-        canvas.drawPath(body, paint)
-
-        // Плечи и руки
-        paint.strokeWidth = 15f
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = color(43, 53, 67)
-
-        canvas.drawLine(-36f, -63f, -47f, 28f, paint)
-        canvas.drawLine(36f, -63f, 47f, 28f, paint)
-
-        // Шея
-        paint.style = Paint.Style.FILL
-        paint.color = color(170, 151, 139)
-        canvas.drawRect(-9f, -105f, 9f, -78f, paint)
-
-        // Лицо
-        paint.color = color(190, 169, 155)
-        canvas.drawOval(-27f, -178f, 27f, -104f, paint)
-
-        // Волосы
-        paint.color = color(29, 32, 39)
-
-        val hair = Path().apply {
-            moveTo(-27f, -146f)
-            quadTo(-35f, -190f, 0f, -188f)
-            quadTo(37f, -189f, 28f, -140f)
-            lineTo(24f, -112f)
-            quadTo(12f, -128f, 14f, -157f)
-            quadTo(-4f, -139f, -25f, -145f)
-            lineTo(-23f, -113f)
-            close()
-        }
-        canvas.drawPath(hair, paint)
-
-        // Глаза
-        paint.color = color(38, 42, 49)
-        val eyeHeight = if (blink > 0.5f) 1.5f else 3.2f
-
-        canvas.drawOval(-17f, -146f, -8f, -146f + eyeHeight, paint)
-        canvas.drawOval(8f, -146f, 17f, -146f + eyeHeight, paint)
-
-        // Губы
-        paint.color = color(111, 77, 78)
-
-        val mouthOpen = if (state == AvatarState.SPEAKING) {
-            2f + (sin(frame * 0.45).toFloat() + 1f) * 2f
-        } else {
-            2f
-        }
-
-        canvas.drawOval(
-            -5f,
-            -128f,
-            5f,
-            -128f + mouthOpen,
-            paint
-        )
-
-        // Серебристая линия костюма
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.8f
-        paint.color = color(103, 143, 169)
-        canvas.drawLine(-12f, -70f, -15f, 79f, paint)
-        canvas.drawLine(12f, -70f, 15f, 79f, paint)
-
-        // Индикатор состояния
-        paint.style = Paint.Style.FILL
-        paint.color = when (state) {
-            AvatarState.IDLE -> color(105, 166, 204)
-            AvatarState.LISTENING -> color(91, 210, 145)
-            AvatarState.THINKING -> color(185, 164, 119)
-            AvatarState.SPEAKING -> color(133, 178, 210)
-        }
-
-        canvas.drawCircle(0f, 112f, 3f, paint)
-
-        canvas.restore()
     }
 }
