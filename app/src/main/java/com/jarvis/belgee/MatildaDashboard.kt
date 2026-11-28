@@ -1,12 +1,17 @@
+
 package com.jarvis.belgee
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -24,12 +29,13 @@ class MatildaDashboard(
         val onDiagnostics: () -> Unit
     )
 
-    private val backgroundColor = Color.rgb(8, 7, 18)
-    private val panelColor = Color.rgb(19, 14, 35)
-    private val violet = Color.rgb(174, 91, 255)
-    private val lightViolet = Color.rgb(218, 187, 255)
-    private val muted = Color.rgb(165, 151, 190)
-    private val green = Color.rgb(80, 235, 135)
+    private val bg = Color.rgb(8, 11, 17)
+    private val panelColor = Color.rgb(19, 24, 33)
+    private val panelLight = Color.rgb(27, 34, 45)
+    private val silver = Color.rgb(207, 218, 231)
+    private val muted = Color.rgb(126, 143, 162)
+    private val accent = Color.rgb(105, 166, 204)
+    private val green = Color.rgb(91, 210, 145)
 
     private lateinit var statusView: TextView
     private lateinit var resultView: TextView
@@ -46,9 +52,8 @@ class MatildaDashboard(
 
     init {
         orientation = VERTICAL
-        gravity = Gravity.CENTER
-        setPadding(dp(18), dp(12), dp(18), dp(12))
-        setBackgroundColor(backgroundColor)
+        setPadding(dp(20), dp(10), dp(20), dp(10))
+        setBackgroundColor(bg)
 
         buildHeader()
         buildMainContent()
@@ -62,66 +67,63 @@ class MatildaDashboard(
         }
 
         val logo = TextView(context).apply {
-            text = "Ⓜ"
-            textSize = 42f
-            setTextColor(violet)
+            text = "M"
+            textSize = 34f
             gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-
-        val titleBlock = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(14), 0, 0, 0)
-        }
-
-        val title = TextView(context).apply {
-            text = "Матильда"
-            textSize = 29f
-            setTextColor(lightViolet)
+            setTextColor(silver)
             typeface = Typeface.create(
                 "sans-serif-light",
                 Typeface.NORMAL
             )
+            background = rounded(
+                panelLight,
+                accent,
+                16
+            )
         }
 
-        val subtitle = TextView(context).apply {
-            text = "ВАШ АВТОМОБИЛЬНЫЙ ИИ-АССИСТЕНТ"
-            textSize = 11f
+        val titleBlock = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+
+        titleBlock.addView(TextView(context).apply {
+            text = "МАТИЛЬДА"
+            textSize = 24f
+            setTextColor(silver)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+
+        titleBlock.addView(TextView(context).apply {
+            text = "ИНТЕЛЛЕКТУАЛЬНЫЙ АВТОМОБИЛЬНЫЙ АССИСТЕНТ"
+            textSize = 9f
             setTextColor(muted)
-        }
+        })
 
-        titleBlock.addView(title)
-        titleBlock.addView(subtitle)
-
-        val ready = TextView(context).apply {
-            text = "●  СИСТЕМА MATILDA"
-            textSize = 13f
+        val system = TextView(context).apply {
+            text = "●  MATILDA SYSTEM"
+            textSize = 12f
             setTextColor(green)
             gravity = Gravity.CENTER
         }
 
-        header.addView(logo, LayoutParams(dp(58), dp(58)))
+        header.addView(logo, LayoutParams(dp(48), dp(48)))
         header.addView(
             titleBlock,
-            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
         )
-        header.addView(ready)
+        header.addView(system)
 
-        addView(
-            header,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                dp(72)
-            )
-        )
+        addView(header, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(55)
+        ))
 
-        addView(
-            divider(),
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                dp(1)
-            )
-        )
+        addView(divider(), LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(1)
+        ))
     }
 
     private fun buildMainContent() {
@@ -130,93 +132,116 @@ class MatildaDashboard(
             gravity = Gravity.CENTER
         }
 
-        val identity = panel().apply {
+        buildAvatarPanel().also {
+            content.addView(
+                it,
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1.05f)
+            )
+        }
+
+        buildVoicePanel().also {
+            content.addView(
+                it,
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1.1f)
+            )
+        }
+
+        buildInformationPanel().also {
+            content.addView(
+                it,
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 0.9f)
+            )
+        }
+
+        addView(content, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ))
+    }
+
+    private fun buildAvatarPanel(): View {
+        val panel = panel().apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
 
-        val portrait = TextView(context).apply {
-            text = "М"
-            textSize = 76f
-            setTextColor(lightViolet)
-            gravity = Gravity.CENTER
-            typeface = Typeface.create(
-                "sans-serif-light",
-                Typeface.NORMAL
-            )
-            background = roundedBackground(
-                Color.rgb(37, 20, 65),
-                violet,
-                28
-            )
-        }
-
-        val assistantName = TextView(context).apply {
-            text = "МАТИЛЬДА"
-            textSize = 20f
-            setTextColor(lightViolet)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(4))
-            typeface = Typeface.DEFAULT_BOLD
-        }
-
-        val greeting = TextView(context).apply {
-            text = "Привет! Я готова помочь."
-            textSize = 13f
+        val avatarTitle = TextView(context).apply {
+            text = "ВИРТУАЛЬНЫЙ АССИСТЕНТ"
+            textSize = 10f
             setTextColor(muted)
             gravity = Gravity.CENTER
         }
 
-        val modelButton = makeButton("ВЫБРАТЬ МОДЕЛЬ VOSK") {
-            actions.onChooseModel()
-        }
-
-        val voiceButton = makeButton("ПРОВЕРИТЬ ГОЛОС") {
-            actions.onTestVoice()
-        }
-
-        identity.addView(
-            portrait,
-            LayoutParams(dp(125), dp(125))
-        )
-        identity.addView(assistantName)
-        identity.addView(greeting)
-        identity.addView(
-            modelButton,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                dp(42)
+        val stage = FrameLayout(context).apply {
+            background = rounded(
+                Color.rgb(12, 17, 25),
+                Color.rgb(57, 78, 99),
+                18
             )
-        )
-        identity.addView(
-            voiceButton,
-            LayoutParams(
+        }
+
+        val avatar = DigitalAvatarView(context)
+
+        stage.addView(
+            avatar,
+            FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT,
-                dp(42)
+                LayoutParams.MATCH_PARENT
             )
         )
 
+        val name = TextView(context).apply {
+            text = "МАТИЛЬДА"
+            textSize = 19f
+            setTextColor(silver)
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(7), 0, dp(2))
+        }
+
+        val description = TextView(context).apply {
+            text = "ЦИФРОВАЯ ЛИЧНОСТЬ"
+            textSize = 9f
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+        }
+
+        panel.addView(avatarTitle)
+        panel.addView(stage, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ))
+        panel.addView(name)
+        panel.addView(description)
+
+        return panel
+    }
+
+    private fun buildVoicePanel(): View {
         val center = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
 
-        val listeningTitle = TextView(context).apply {
+        center.addView(TextView(context).apply {
             text = "ГОЛОСОВОЕ УПРАВЛЕНИЕ"
-            textSize = 16f
-            setTextColor(lightViolet)
+            textSize = 15f
+            setTextColor(silver)
             gravity = Gravity.CENTER
-        }
+            typeface = Typeface.DEFAULT_BOLD
+        })
 
         microphoneButton = Button(context).apply {
             text = "🎙"
-            textSize = 46f
+            textSize = 43f
             setTextColor(Color.WHITE)
-            background = roundedBackground(
-                Color.rgb(49, 22, 83),
-                violet,
+            background = rounded(
+                Color.rgb(27, 42, 57),
+                accent,
                 100
             )
             setOnClickListener {
@@ -224,44 +249,65 @@ class MatildaDashboard(
             }
         }
 
+        center.addView(
+            microphoneButton,
+            LayoutParams(dp(116), dp(116)).apply {
+                topMargin = dp(15)
+                bottomMargin = dp(10)
+            }
+        )
+
         statusView = TextView(context).apply {
-            text = "Матильда готова"
-            textSize = 17f
+            text = "МАТИЛЬДА ГОТОВА"
+            textSize = 16f
             setTextColor(green)
             gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, dp(8))
+            setPadding(0, dp(5), 0, dp(10))
         }
 
         resultView = TextView(context).apply {
-            text = "Здесь появятся распознанные команды и ответы"
+            text = "Ожидаю голосовую команду"
             textSize = 14f
-            setTextColor(lightViolet)
+            setTextColor(silver)
             gravity = Gravity.CENTER
             maxLines = 4
         }
 
-        val stopButton = makeButton("ОСТАНОВИТЬ") {
-            actions.onStop()
-        }
-
-        center.addView(listeningTitle)
-        center.addView(
-            microphoneButton,
-            LayoutParams(dp(150), dp(150)).apply {
-                topMargin = dp(18)
-                bottomMargin = dp(8)
-            }
-        )
         center.addView(statusView)
         center.addView(resultView)
-        center.addView(
-            stopButton,
-            LayoutParams(dp(190), dp(42))
-        )
 
-        val information = LinearLayout(context).apply {
+        center.addView(makeButton("ОСТАНОВИТЬ") {
+            actions.onStop()
+        }, LayoutParams(dp(175), dp(42)).apply {
+            topMargin = dp(14)
+        })
+
+        center.addView(makeButton("ВЫБРАТЬ МОДЕЛЬ VOSK") {
+            actions.onChooseModel()
+        }, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(40)
+        ).apply {
+            topMargin = dp(8)
+        })
+
+        center.addView(makeButton("ПРОВЕРИТЬ ГОЛОС") {
+            actions.onTestVoice()
+        }, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(40)
+        ).apply {
+            topMargin = dp(6)
+        })
+
+        return center
+    }
+
+    private fun buildInformationPanel(): View {
+        val info = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(8), 0, dp(8))
         }
 
         voskView = infoCard(
@@ -270,7 +316,7 @@ class MatildaDashboard(
         )
 
         controllerView = infoCard(
-            "АВТОМОБИЛЬНЫЙ КОНТРОЛЛЕР",
+            "АВТОМОБИЛЬ",
             "Lunaris: инициализация"
         )
 
@@ -279,94 +325,73 @@ class MatildaDashboard(
             "Команды пока не поступали"
         )
 
-        information.addView(
-            voskView,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
-        information.addView(
-            controllerView,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
-        information.addView(
-            commandView,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        info.addView(voskView, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ))
 
-        content.addView(
-            identity,
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 0.9f)
-        )
-        content.addView(
-            center,
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.15f)
-        )
-        content.addView(
-            information,
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-        )
+        info.addView(controllerView, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ).apply {
+            topMargin = dp(7)
+        })
 
-        addView(
-            content,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        info.addView(commandView, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ).apply {
+            topMargin = dp(7)
+        })
+
+        return info
     }
 
     private fun buildBottomBar() {
         val bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER
-            background = roundedBackground(
+            background = rounded(
                 panelColor,
-                Color.rgb(91, 48, 145),
-                18
+                Color.rgb(58, 75, 94),
+                16
             )
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setPadding(dp(5), dp(3), dp(5), dp(3))
         }
 
         bar.addView(
-            bottomButton("⌂", "ГЛАВНЫЙ") {},
+            bottomButton("⌂", "ГЛАВНАЯ") {},
             weightedParams()
         )
+
         bar.addView(
-            bottomButton("▥", "ДИАГНОСТИКА") {
+            bottomButton("▣", "АВТОМОБИЛЬ") {
                 actions.onDiagnostics()
             },
             weightedParams()
         )
+
+        bar.addView(
+            bottomButton("◉", "ГОЛОС") {
+                actions.onTestVoice()
+            },
+            weightedParams()
+        )
+
         bar.addView(
             bottomButton("⚙", "НАСТРОЙКИ") {
                 actions.onSettings()
             },
             weightedParams()
         )
-        bar.addView(
-            bottomButton("ⓘ", "О МАТИЛЬДЕ") {},
-            weightedParams()
-        )
 
-        addView(
-            bar,
-            LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                dp(62)
-            )
-        )
+        addView(bar, LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(57)
+        ))
     }
 
     private fun infoCard(
@@ -375,24 +400,24 @@ class MatildaDashboard(
     ): TextView {
         return TextView(context).apply {
             text = "$heading\n\n$initialValue"
-            textSize = 14f
-            setTextColor(lightViolet)
+            textSize = 12f
+            setTextColor(silver)
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(8), dp(12), dp(8))
-            background = roundedBackground(
+            setPadding(dp(11), dp(8), dp(8), dp(8))
+            background = rounded(
                 panelColor,
-                Color.rgb(116, 65, 180),
-                16
+                Color.rgb(57, 75, 96),
+                13
             )
         }
     }
 
     private fun panel(): LinearLayout {
         return LinearLayout(context).apply {
-            background = roundedBackground(
+            background = rounded(
                 panelColor,
-                Color.rgb(116, 65, 180),
-                20
+                Color.rgb(57, 75, 96),
+                18
             )
         }
     }
@@ -403,12 +428,12 @@ class MatildaDashboard(
     ): Button {
         return Button(context).apply {
             text = label
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            background = roundedBackground(
-                Color.rgb(54, 27, 85),
-                violet,
-                14
+            textSize = 10f
+            setTextColor(silver)
+            background = rounded(
+                panelLight,
+                Color.rgb(76, 110, 140),
+                12
             )
             setOnClickListener { action() }
         }
@@ -425,41 +450,37 @@ class MatildaDashboard(
             isClickable = true
             isFocusable = true
 
-            val icon = TextView(context).apply {
+            addView(TextView(context).apply {
                 text = symbol
-                textSize = 23f
-                setTextColor(violet)
+                textSize = 22f
+                setTextColor(accent)
                 gravity = Gravity.CENTER
-            }
+            })
 
-            val caption = TextView(context).apply {
+            addView(TextView(context).apply {
                 text = label
-                textSize = 10f
-                setTextColor(lightViolet)
+                textSize = 9f
+                setTextColor(silver)
                 gravity = Gravity.CENTER
-            }
+            })
 
-            addView(icon)
-            addView(caption)
             setOnClickListener { action() }
         }
     }
 
-    private fun weightedParams(): LayoutParams {
-        return LayoutParams(
-            0,
-            LayoutParams.MATCH_PARENT,
-            1f
-        )
-    }
+    private fun weightedParams() = LayoutParams(
+        0,
+        LayoutParams.MATCH_PARENT,
+        1f
+    )
 
     private fun divider(): View {
         return View(context).apply {
-            setBackgroundColor(Color.rgb(93, 49, 140))
+            setBackgroundColor(Color.rgb(48, 65, 83))
         }
     }
 
-    private fun roundedBackground(
+    private fun rounded(
         color: Int,
         strokeColor: Int,
         radius: Int
@@ -485,20 +506,128 @@ class MatildaDashboard(
     }
 
     fun updateController(value: String) {
-        controllerView.text =
-            "АВТОМОБИЛЬНЫЙ КОНТРОЛЛЕР\n\n$value"
+        controllerView.text = "АВТОМОБИЛЬ\n\n$value"
     }
 
     fun setListening(listening: Boolean) {
         microphoneButton.text =
             if (listening) "◉" else "🎙"
 
-        microphoneButton.setBackgroundColor(
-            if (listening) violet else Color.rgb(49, 22, 83)
+        microphoneButton.background = rounded(
+            if (listening) Color.rgb(47, 76, 99)
+            else Color.rgb(27, 42, 57),
+            accent,
+            100
         )
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return (
+            value * resources.displayMetrics.density
+        ).toInt()
+    }
+}
+
+/**
+ * Временный графический макет цифрового персонажа.
+ * Позже заменяется полноценной моделью или анимацией.
+ */
+private class DigitalAvatarView(
+    context: Context
+) : View(context) {
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+
+        if (w <= 0f || h <= 0f) return
+
+        val cx = w / 2f
+        val scale = h / 420f
+
+        canvas.save()
+        canvas.translate(cx, h * 0.04f)
+        canvas.scale(scale, scale)
+
+        // Световой ореол
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(19, 34, 49)
+        canvas.drawCircle(0f, 170f, 115f, paint)
+
+        // Голова
+        paint.color = Color.rgb(101, 121, 139)
+        canvas.drawOval(
+            -31f, 0f, 31f, 72f, paint
+        )
+
+        // Волосы
+        paint.color = Color.rgb(30, 39, 50)
+        val hair = Path().apply {
+            moveTo(-31f, 24f)
+            quadTo(-42f, -10f, 0f, -10f)
+            quadTo(42f, -10f, 31f, 28f)
+            lineTo(27f, 62f)
+            lineTo(17f, 43f)
+            lineTo(-25f, 66f)
+            close()
+        }
+        canvas.drawPath(hair, paint)
+
+        // Шея
+        paint.color = Color.rgb(112, 132, 149)
+        canvas.drawRect(-10f, 65f, 10f, 94f, paint)
+
+        // Тело и костюм
+        paint.color = Color.rgb(35, 44, 57)
+
+        val body = Path().apply {
+            moveTo(-12f, 86f)
+            lineTo(-38f, 98f)
+            lineTo(-55f, 190f)
+            lineTo(-35f, 205f)
+            lineTo(-29f, 155f)
+            lineTo(-26f, 240f)
+            lineTo(26f, 240f)
+            lineTo(29f, 155f)
+            lineTo(35f, 205f)
+            lineTo(55f, 190f)
+            lineTo(38f, 98f)
+            lineTo(12f, 86f)
+            close()
+        }
+        canvas.drawPath(body, paint)
+
+        // Световые контуры костюма
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = Color.rgb(94, 151, 185)
+        canvas.drawLine(-26f, 110f, -29f, 235f, paint)
+        canvas.drawLine(26f, 110f, 29f, 235f, paint)
+
+        // Ноги
+        paint.color = Color.rgb(32, 40, 53)
+        paint.strokeWidth = 23f
+        paint.strokeCap = Paint.Cap.ROUND
+
+        canvas.drawLine(-15f, 235f, -18f, 365f, paint)
+        canvas.drawLine(15f, 235f, 18f, 365f, paint)
+
+        // Обувь
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(20, 28, 38)
+        canvas.drawOval(-36f, 355f, -5f, 376f, paint)
+        canvas.drawOval(5f, 355f, 36f, 376f, paint)
+
+        // Световые точки
+        paint.color = Color.rgb(113, 174, 207)
+        canvas.drawCircle(-48f, 125f, 3f, paint)
+        canvas.drawCircle(48f, 125f, 3f, paint)
+        canvas.drawCircle(0f, 195f, 3f, paint)
+
+        canvas.restore()
     }
 }
