@@ -1250,6 +1250,10 @@ class MainActivity : Activity(), RecognitionListener {
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
             ) {
                 updateMicrophoneStatus()
+
+                // Разрешение получено — продолжаем запуск,
+                // который пользователь уже запросил нажатием кнопки.
+                startRecognition()
             } else {
                 dashboard.updateStatus(
                     "Доступ к микрофону запрещён"
