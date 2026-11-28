@@ -1,3 +1,4 @@
+
 package com.jarvis.belgee
 
 import android.Manifest
@@ -34,7 +35,6 @@ import java.util.zip.ZipInputStream
 class MainActivity : Activity(), RecognitionListener {
 
     private lateinit var dashboard: MatildaDashboard
-    private lateinit var status: TextView
     private lateinit var resultText: TextView
 
     @Volatile
@@ -118,7 +118,6 @@ class MainActivity : Activity(), RecognitionListener {
             )
         )
 
-        status = dashboard.statusTextView
         resultText = dashboard.resultTextView
 
         setContentView(dashboard)
@@ -352,11 +351,11 @@ class MainActivity : Activity(), RecognitionListener {
                         conversationHistory.clear()
                     }
 
-                    status.text = "Ключ Groq сохранён"
+                    dashboard.updateStatus("Ключ Groq сохранён")
                     resultText.text = "Онлайн-ИИ Матильды настроен"
                     speak("Ключ сохранён.")
                 } else {
-                    status.text = "Ключ не введён"
+                    dashboard.updateStatus("Ключ не введён")
                 }
             }
             .setNeutralButton("УДАЛИТЬ КЛЮЧ") { _, _ ->
@@ -368,7 +367,7 @@ class MainActivity : Activity(), RecognitionListener {
                     conversationHistory.clear()
                 }
 
-                status.text = "Ключ удалён"
+                dashboard.updateStatus("Ключ удалён")
                 resultText.text = "Онлайн-ИИ отключён"
             }
             .setNegativeButton("ОТМЕНА", null)
@@ -385,7 +384,9 @@ class MainActivity : Activity(), RecognitionListener {
         val extractDir = File(filesDir, "vosk_extract")
 
         if (!extractDir.exists()) {
-            status.text = "Микрофон доступен. Выбери ZIP-модель Vosk"
+            dashboard.updateStatus(
+                "Микрофон доступен. Выбери ZIP-модель Vosk"
+            )
             dashboard.updateVosk("Vosk: ожидаю модель")
             return
         }
@@ -393,7 +394,7 @@ class MainActivity : Activity(), RecognitionListener {
         if (modelLoading) return
 
         modelLoading = true
-        status.text = "Восстанавливаю голосовую модель..."
+        dashboard.updateStatus("Восстанавливаю голосовую модель...")
 
         executor.execute {
             var restoredModel: Model? = null
@@ -416,7 +417,7 @@ class MainActivity : Activity(), RecognitionListener {
                     restoredModel = null
                     modelLoading = false
 
-                    status.text = "Модель Vosk восстановлена"
+                    dashboard.updateStatus("Модель Vosk восстановлена")
                     resultText.text =
                         "Матильда готова. ZIP повторно выбирать не нужно."
 
@@ -431,8 +432,9 @@ class MainActivity : Activity(), RecognitionListener {
                     modelLoading = false
 
                     if (!isFinishing && !isDestroyed) {
-                        status.text =
+                        dashboard.updateStatus(
                             "Модель не восстановлена. Выбери ZIP повторно."
+                        )
 
                         dashboard.updateVosk("Ошибка загрузки модели")
                     }
@@ -456,7 +458,9 @@ class MainActivity : Activity(), RecognitionListener {
                     languageResult == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {
                     ttsReady = false
-                    status.text = "Не установлен русский голос TTS"
+                    dashboard.updateStatus(
+                        "Не установлен русский голос TTS"
+                    )
                     return@TextToSpeech
                 }
 
@@ -468,10 +472,29 @@ class MainActivity : Activity(), RecognitionListener {
                     object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             isSpeaking = true
+
+                            handler.post {
+                                if (!isFinishing && !isDestroyed) {
+                                    dashboard.updateStatus(
+                                        "Матильда отвечает..."
+                                    )
+                                }
+                            }
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            handler.post { finishSpeech() }
+                            handler.post {
+                                if (!isFinishing && !isDestroyed) {
+                                    finishSpeech()
+                                }
+                            }
+                        }
+
+                        override fun onStop(
+                            utteranceId: String?,
+                            interrupted: Boolean
+                        ) {
+                            isSpeaking = false
                         }
 
                         @Deprecated("Совместимость")
@@ -498,14 +521,16 @@ class MainActivity : Activity(), RecognitionListener {
                 )
 
                 if (model != null) {
-                    status.text = "Матильда готова"
+                    dashboard.updateStatus("Матильда готова")
                 } else if (!modelLoading) {
-                    status.text = "Голос готов. Ожидаю модель Vosk"
+                    dashboard.updateStatus(
+                        "Голос готов. Ожидаю модель Vosk"
+                    )
                 }
 
             } else {
                 ttsReady = false
-                status.text = "Не удалось запустить TTS"
+                dashboard.updateStatus("Не удалось запустить TTS")
                 dashboard.updateVosk("Ошибка запуска TTS")
             }
         }
@@ -513,6 +538,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun finishSpeech() {
         isSpeaking = false
+        dashboard.updateStatus("Матильда готова")
 
         if (resumeAfterSpeech && !isFinishing && !isDestroyed) {
             resumeAfterSpeech = false
@@ -522,19 +548,22 @@ class MainActivity : Activity(), RecognitionListener {
                     startRecognition()
                 }
             }, 500)
-
-        } else {
-            status.text = "Матильда готова"
         }
     }
 
     private fun finishSpeechWithError() {
-        handler.post { finishSpeech() }
+        handler.post {
+            if (!isFinishing && !isDestroyed) {
+                finishSpeech()
+            }
+        }
     }
 
     private fun speak(text: String) {
         if (!ttsReady || tts == null) {
-            status.text = "Русский голос TTS пока недоступен"
+            dashboard.updateStatus(
+                "Русский голос TTS пока недоступен"
+            )
             return
         }
 
@@ -542,7 +571,7 @@ class MainActivity : Activity(), RecognitionListener {
         releaseRecognizer()
 
         isSpeaking = true
-        status.text = "Матильда отвечает..."
+        dashboard.updateStatus("Матильда отвечает...")
 
         val result = tts?.speak(
             text,
@@ -553,8 +582,8 @@ class MainActivity : Activity(), RecognitionListener {
 
         if (result == TextToSpeech.ERROR) {
             isSpeaking = false
+            dashboard.updateStatus("Ошибка воспроизведения голоса")
             finishSpeechWithError()
-            status.text = "Ошибка воспроизведения голоса"
         }
     }
 
@@ -614,7 +643,7 @@ class MainActivity : Activity(), RecognitionListener {
         }
 
         if (aiRequestInProgress) {
-            status.text = "Подожди, я ещё отвечаю"
+            dashboard.updateStatus("Подожди, я ещё отвечаю")
             return
         }
 
@@ -622,7 +651,7 @@ class MainActivity : Activity(), RecognitionListener {
         resumeAfterSpeech = true
         releaseRecognizer()
 
-        status.text = "Матильда думает..."
+        dashboard.updateStatus("Матильда думает...")
         resultText.text = userText
 
         val historySnapshot = synchronized(conversationHistory) {
@@ -757,7 +786,7 @@ class MainActivity : Activity(), RecognitionListener {
                     speak(answer!!)
 
                 } else {
-                    status.text = "Ошибка онлайн-ИИ"
+                    dashboard.updateStatus("Ошибка онлайн-ИИ")
                     resultText.text =
                         errorMessage ?: "Неизвестная ошибка"
 
@@ -774,14 +803,18 @@ class MainActivity : Activity(), RecognitionListener {
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            status.text = if (model == null) {
-                "Микрофон доступен. Ожидаю модель Vosk"
-            } else {
-                "Русская модель загружена. Матильда готова"
-            }
+            dashboard.updateStatus(
+                if (model == null) {
+                    "Микрофон доступен. Ожидаю модель Vosk"
+                } else {
+                    "Русская модель загружена. Матильда готова"
+                }
+            )
 
         } else {
-            status.text = "Необходимо разрешение микрофона"
+            dashboard.updateStatus(
+                "Необходимо разрешение микрофона"
+            )
         }
     }
 
@@ -827,7 +860,7 @@ class MainActivity : Activity(), RecognitionListener {
         model = null
         modelLoading = true
 
-        status.text = "Установка голосовой модели..."
+        dashboard.updateStatus("Установка голосовой модели...")
         dashboard.updateVosk("Vosk: установка модели")
 
         executor.execute {
@@ -923,7 +956,9 @@ class MainActivity : Activity(), RecognitionListener {
                     loadedModel = null
                     modelLoading = false
 
-                    status.text = "Русская модель Vosk загружена"
+                    dashboard.updateStatus(
+                        "Русская модель Vosk загружена"
+                    )
                     resultText.text = "Матильда готова слушать"
 
                     dashboard.updateVosk("Vosk: модель загружена")
@@ -937,8 +972,9 @@ class MainActivity : Activity(), RecognitionListener {
                 handler.post {
                     modelLoading = false
 
-                    status.text =
+                    dashboard.updateStatus(
                         "Ошибка установки модели:\n${e.message}"
+                    )
 
                     dashboard.updateVosk("Ошибка установки модели")
                 }
@@ -1006,19 +1042,23 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun startRecognition() {
         if (modelLoading) {
-            status.text = "Подожди, модель ещё загружается"
+            dashboard.updateStatus(
+                "Подожди, модель ещё загружается"
+            )
             return
         }
 
         val currentModel = model
 
         if (currentModel == null) {
-            status.text = "Сначала установи модель Vosk"
+            dashboard.updateStatus("Сначала установи модель Vosk")
             return
         }
 
         if (!ttsReady) {
-            status.text = "Ожидаю готовности русского голоса TTS"
+            dashboard.updateStatus(
+                "Ожидаю готовности русского голоса TTS"
+            )
             return
         }
 
@@ -1062,7 +1102,9 @@ class MainActivity : Activity(), RecognitionListener {
                 )
             }
 
-            status.text = "Матильда слушает... Говори по-русски"
+            dashboard.updateStatus(
+                "Матильда слушает... Говори по-русски"
+            )
             dashboard.setListening(true)
 
             Log.d(TAG, "Распознавание запущено")
@@ -1077,7 +1119,9 @@ class MainActivity : Activity(), RecognitionListener {
             } catch (_: Exception) {
             }
 
-            status.text = "Ошибка запуска:\n${e.message}"
+            dashboard.updateStatus(
+                "Ошибка запуска:\n${e.message}"
+            )
             dashboard.setListening(false)
         }
     }
@@ -1095,7 +1139,7 @@ class MainActivity : Activity(), RecognitionListener {
         isSpeaking = false
         releaseRecognizer()
 
-        status.text = "Распознавание остановлено"
+        dashboard.updateStatus("Распознавание остановлено")
         dashboard.setListening(false)
     }
 
@@ -1172,8 +1216,9 @@ class MainActivity : Activity(), RecognitionListener {
 
             releaseRecognizer()
 
-            status.text =
+            dashboard.updateStatus(
                 "Ошибка распознавания:\n${exception.message}"
+            )
 
             dashboard.setListening(false)
         }
@@ -1182,7 +1227,7 @@ class MainActivity : Activity(), RecognitionListener {
     override fun onTimeout() {
         handler.post {
             if (!isFinishing && !isDestroyed) {
-                status.text = "Ожидание речи завершено"
+                dashboard.updateStatus("Ожидание речи завершено")
                 dashboard.setListening(false)
             }
         }
@@ -1206,7 +1251,9 @@ class MainActivity : Activity(), RecognitionListener {
             ) {
                 updateMicrophoneStatus()
             } else {
-                status.text = "Доступ к микрофону запрещён"
+                dashboard.updateStatus(
+                    "Доступ к микрофону запрещён"
+                )
             }
         }
     }
