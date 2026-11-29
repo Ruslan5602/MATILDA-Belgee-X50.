@@ -607,7 +607,7 @@ class MainActivity : Activity(), RecognitionListener {
                 settingsTransfer.importJson(raw)
                 synonymIndex = VoiskSynonymIndex(this)
                 voisk = VoiskCommandEngine(this)
-            }.onSuccess { message ->
+    setResult("Настройки импортированы. Голосовой индекс обновлён без перезапуска.")
                 setResult(message + " Голосовой индекс обновлён без перезапуска.")
                 Toast.makeText(this, "Импорт завершён", Toast.LENGTH_LONG).show()
             }.onFailure { setResult("Импорт отменён: ${it.message}") }
