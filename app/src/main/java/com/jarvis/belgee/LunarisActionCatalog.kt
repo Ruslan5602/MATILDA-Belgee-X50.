@@ -1,0 +1,32 @@
+package com.jarvis.belgee
+
+/** Action identifiers recovered from VOISK 2.1.9 DEX string pool. */
+object LunarisActionCatalog {
+    const val PACKAGE = "ru.mark99.carapp"
+    const val WINDOW = "ru.mark99.carapp.func.window"
+    const val SUNROOF = "ru.mark99.carapp.func.sunroof"
+    const val SUNROOF_STATE = "ru.mark99.carapp.func.sunroof.state"
+    const val ROLLSHADE = "ru.mark99.carapp.func.rollshade"
+    const val CLIMATE_AC = "ru.mark99.carapp.func.climat.ac"
+    const val CLIMATE_AC_MAX = "ru.mark99.carapp.func.climat.ac_max"
+    const val CLIMATE_AUTO = "ru.mark99.carapp.func.climat.auto"
+    const val CLIMATE_CYCLE = "ru.mark99.carapp.func.climat.cycle"
+    const val CLIMATE_FAN_SPEED = "ru.mark99.carapp.func.climat.fan_speed"
+    const val CLIMATE_FLOW_MODE = "ru.mark99.carapp.func.climat.flow_mode"
+    const val CLIMATE_SEAT_HEAT = "ru.mark99.carapp.func.climat.seatheat"
+    const val CLIMATE_STATE = "ru.mark99.carapp.func.climat.state"
+    const val CLIMATE_TEMP = "ru.mark99.carapp.func.climat.temp"
+    const val DEFROST_FRONT_ON = "ru.mark99.carapp.func.defrostfront.enable"
+    const val DEFROST_FRONT_OFF = "ru.mark99.carapp.func.defrostfront.disable"
+    const val DEFROST_REAR_ON = "ru.mark99.carapp.func.defrostrear.enable"
+    const val DEFROST_REAR_OFF = "ru.mark99.carapp.func.defrostrear.disable"
+    const val DRL_ON = "ru.mark99.carapp.func.drl.enable"
+    const val DRL_OFF = "ru.mark99.carapp.func.drl.disable"
+    const val NOZZLE_HEAT_ON = "ru.mark99.carapp.func.nozzleheat.enable"
+    const val NOZZLE_HEAT_OFF = "ru.mark99.carapp.func.nozzleheat.disable"
+    const val WHEEL_HEAT_ON = "ru.mark99.carapp.func.wheelheat.enable"
+    const val WHEEL_HEAT_OFF = "ru.mark99.carapp.func.wheelheat.disable"
+    const val WINDSHIELD_HEAT_ON = "ru.mark99.carapp.func.windshieldheat.enable"
+    const val WINDSHIELD_HEAT_OFF = "ru.mark99.carapp.func.windshieldheat.disable"
+    const val SPLIT_OPEN = "ru.mark99.carapp.split.open"
+}
