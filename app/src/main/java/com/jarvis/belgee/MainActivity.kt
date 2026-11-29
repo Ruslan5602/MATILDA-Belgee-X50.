@@ -1,4 +1,3 @@
-
 package com.jarvis.belgee
 
 import android.Manifest
@@ -7,1288 +6,1289 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.Uri
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.text.InputType
-import android.util.Log
-import android.widget.EditText
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONArray
+import android.widget.Toast
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import org.json.JSONArray
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.vosk.android.SpeechService
 import org.vosk.android.RecognitionListener
-import java.io.File
+import java.io.BufferedOutputStream
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
-import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 
 class MainActivity : Activity(), RecognitionListener {
-
-    private lateinit var dashboard: MatildaDashboard
-    private lateinit var resultText: TextView
-
-    @Volatile
+    private lateinit var voisk: VoiskCommandEngine
+    private lateinit var controller: LunarisVehicleController
+    private val appCells by lazy { AppCellManager(this) }
+    private val presetStore by lazy { CommandPresetStore(this) }
+    private lateinit var synonymIndex: VoiskSynonymIndex
+    private val synonymPrefs by lazy { getSharedPreferences("matilda_user_synonyms", MODE_PRIVATE) }
+    private val settingsTransfer by lazy { SettingsTransfer(this) }
+    private val contacts by lazy { VoiskContacts(this) }
+    private val splitScreen by lazy { SplitScreenController(this, appCells) }
+    private val voiceSettings by lazy { VoiceRecognitionSettings(this) }
+    private var lastRecognizedText: String = ""
     private var model: Model? = null
-
     private var recognizer: Recognizer? = null
-    private var speechService: SpeechService? = null
+    private var audioRecord: AudioRecord? = null
+    @Volatile private var captureRunning = false
+    @Volatile private var resultQueued = false
+    private var captureThread: Thread? = null
+    private var lastAudioPlayer: MediaPlayer? = null
+    private val lastCommandAudioFile by lazy { File(filesDir, "voice/last_command.wav") }
     private var tts: TextToSpeech? = null
-
-    private var voiskCommandEngine: VoiskCommandEngine? = null
-    private var lunarisCarController: LunarisCarController? = null
-
-    private val vehicleCapabilities = VehicleCapabilities()
-
-    @Volatile
-    private var modelLoading = false
-
-    @Volatile
     private var ttsReady = false
-
-    @Volatile
-    private var isSpeaking = false
-
-    @Volatile
-    private var resumeAfterSpeech = false
-
-    @Volatile
-    private var handlingResult = false
-
-    @Volatile
-    private var aiRequestInProgress = false
-
-    private val executor = Executors.newSingleThreadExecutor()
-    private val aiExecutor = Executors.newSingleThreadExecutor()
-    private val handler = Handler(Looper.getMainLooper())
-
-    private val preferences by lazy {
-        getSharedPreferences("matilda_settings", MODE_PRIVATE)
-    }
-
-    private data class ChatMessage(
-        val role: String,
-        val content: String
-    )
-
-    private val conversationHistory = mutableListOf<ChatMessage>()
-
-    companion object {
-        private const val TAG = "MATILDA"
-        private const val MICROPHONE_REQUEST_CODE = 1001
-        private const val MODEL_FILE_REQUEST_CODE = 1002
-        private const val SAMPLE_RATE = 16000.0f
-
-        private const val MAX_UNPACKED_SIZE =
-            500L * 1024L * 1024L
-
-        private const val GROQ_URL =
-            "https://api.groq.com/openai/v1/chat/completions"
-
-        private const val GROQ_MODEL =
-            "openai/gpt-oss-20b"
-    }
+    private lateinit var statusView: TextView
+    private lateinit var transcriptView: TextView
+    private lateinit var resultView: TextView
+    private lateinit var listenButton: Button
+    private var listening = false
+    @Volatile private var handlingResult = false
+    private var activePresetHandler: Handler? = null
+    private var activePresetRunId: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        window.statusBarColor = Color.rgb(8, 7, 18)
-        window.navigationBarColor = Color.rgb(8, 7, 18)
-
-        dashboard = MatildaDashboard(
-            this,
-            MatildaDashboard.Actions(
-                onStart = { startRecognition() },
-                onStop = { stopRecognition() },
-                onChooseModel = { chooseModelFile() },
-                onTestVoice = {
-                    speak("Привет! Я Матильда. Голосовая система работает.")
-                },
-                onSettings = { showAISettings() },
-                onDiagnostics = { showDiagnostics() }
-            )
-        )
-
-        resultText = dashboard.resultTextView
-
-        setContentView(dashboard)
-
-        initializeCarCommands()
-        initializeTts()
-        updateMicrophoneStatus()
-        restoreSavedModel()
-
-        dashboard.updateVosk("Проверка голосовой системы...")
-        dashboard.updateController("Инициализация Lunaris...")
-    }
-
-    // ГЛАВНЫЙ ЭКРАН И ДИАГНОСТИКА
-
-    private fun showDiagnostics() {
-        val engineInfo = voiskCommandEngine?.diagnosticInfo()
-            ?: "VOISK не загружен"
-
-        val controllerInfo = if (lunarisCarController != null) {
-            "Lunaris: контроллер инициализирован"
-        } else {
-            "Lunaris: контроллер недоступен"
-        }
-
-        val modelInfo = when {
-            modelLoading -> "Vosk: загрузка модели"
-            model != null -> "Vosk: модель загружена"
-            else -> "Vosk: модель не загружена"
-        }
-
-        val voiceInfo = if (ttsReady) {
-            "TTS: готов"
-        } else {
-            "TTS: не готов"
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Диагностика Матильды")
-            .setMessage(
-                "$modelInfo\n$voiceInfo\n\n" +
-                    "$controllerInfo\n\n$engineInfo"
-            )
-            .setPositiveButton("ЗАКРЫТЬ", null)
-            .show()
-    }
-
-    // АВТОМОБИЛЬНЫЕ КОМАНДЫ
-
-    private fun initializeCarCommands() {
-        try {
-            voiskCommandEngine =
-                VoiskCommandEngine(applicationContext)
-
-            lunarisCarController =
-                LunarisCarController(applicationContext)
-
-            val count = voiskCommandEngine?.phraseCount() ?: 0
-
-            Log.d(TAG, "Автомобильные команды загружены: $count")
-
-            resultText.text =
-                voiskCommandEngine?.diagnosticInfo()
-                    ?: "Загружено команд: $count"
-
-            dashboard.updateController(
-                "Lunaris: контроллер инициализирован\n" +
-                    "VOISK: $count фраз"
-            )
-
-        } catch (e: Exception) {
-            voiskCommandEngine = null
-            lunarisCarController = null
-
-            Log.e(TAG, "Ошибка загрузки автомобильных команд", e)
-
-            resultText.text =
-                "Автомобильные команды не загружены\n${e.message}"
-
-            dashboard.updateController(
-                "Ошибка инициализации\n${e.message}"
-            )
+        voisk = VoiskCommandEngine(this)
+        synonymIndex = VoiskSynonymIndex(this)
+        controller = LunarisVehicleController(this)
+        lastRecognizedText = getSharedPreferences("matilda_voice_settings", MODE_PRIVATE).getString("last_recognized_text", "").orEmpty()
+        initTts()
+        buildDashboard()
+        restoreModel()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
         }
     }
 
-    private fun processCarCommand(recognizedText: String): Boolean {
-        val engine = voiskCommandEngine ?: return false
-
-        val resolution = try {
-            engine.resolve(recognizedText)
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка поиска команды VOISK", e)
-            resultText.text = "Ошибка поиска VOISK:\n${e.message}"
-            return false
-        }
-
-        return when (resolution) {
-            is VoiskCommandEngine.Resolution.Found -> {
-                executeCarMatch(resolution.match)
-                true
-            }
-
-            is VoiskCommandEngine.Resolution.Ambiguous -> {
-                val candidates = resolution.candidates.distinctBy { it.code }
-
-                if (candidates.isEmpty()) return false
-
-                val labels = candidates.map {
-                    "${it.phrase} (${it.code})"
-                }.toTypedArray()
-
-                handler.post {
-                    if (isFinishing || isDestroyed) return@post
-
-                    AlertDialog.Builder(this)
-                        .setTitle("Уточни автомобильную команду")
-                        .setItems(labels) { _, which ->
-                            if (which in candidates.indices) {
-                                executeCarMatch(candidates[which])
-                            }
-                        }
-                        .setNegativeButton("Отмена", null)
-                        .show()
+    private fun initTts() {
+        tts = TextToSpeech(this) { result ->
+            ttsReady = result == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                val localeResult = tts?.setLanguage(Locale("ru", "RU"))
+                tts?.setSpeechRate(1.0f)
+                tts?.setPitch(1.0f)
+                if (localeResult == TextToSpeech.LANG_MISSING_DATA || localeResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    setStatus("Русский голос TTS недоступен на устройстве")
                 }
-
-                true
-            }
-
-            VoiskCommandEngine.Resolution.NotFound -> {
-                resultText.text = engine.diagnosticInfo()
-                false
             }
         }
     }
 
-    /**
-     * Выполнение команды VOISK через контроллер Lunaris.
-     *
-     * Контроллер принимает VoiskCommandEngine.Match,
-     * а результат DispatchResult? может быть null,
-     * если команда не поддерживается.
-     */
-    private fun executeCarMatch(match: VoiskCommandEngine.Match) {
-        val controller = lunarisCarController
+    private fun buildDashboard() {
+        val bg = Color.rgb(16, 18, 19)
+        val panel = Color.rgb(27, 30, 32)
+        val panelRaised = Color.rgb(33, 36, 38)
+        val silver = Color.rgb(190, 195, 196)
+        val muted = Color.rgb(133, 140, 142)
+        val white = Color.rgb(239, 240, 238)
+        val line = Color.rgb(55, 60, 62)
 
-        if (controller == null) {
-            resultText.text =
-                "Автомобильный контроллер не инициализирован"
+        fun card(color: Int = panel) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(18, 15, 18, 15)
+            background = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = 16f
+                setStroke(1, line)
+            }
+        }
+        fun label(value: String, size: Float, color: Int, bold: Boolean = false) = text(
+            value, size, color, Gravity.START
+        ).apply {
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(3, 4, 3, 4)
+        }
+        fun actionButton(value: String, primary: Boolean = false, action: () -> Unit) = button(value, action).apply {
+            textSize = 12f
+            minHeight = 48
+            background = GradientDrawable().apply {
+                setColor(if (primary) Color.rgb(70, 76, 79) else Color.rgb(38, 42, 44))
+                cornerRadius = 10f
+                setStroke(1, if (primary) Color.rgb(130, 137, 139) else Color.rgb(62, 68, 70))
+            }
+            setPadding(8, 4, 8, 4)
+        }
 
-            speak("Автомобильный контроллер сейчас недоступен.")
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 12, 20, 12)
+            setBackgroundColor(bg)
+        }
+
+        // Factory-style header: brand, vehicle and one quiet system indicator.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 0, 4, 8)
+        }
+        val identity = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        identity.addView(label("МАТИЛЬДА", 22f, white, true))
+        identity.addView(label("ИНТЕЛЛЕКТУАЛЬНАЯ СИСТЕМА BELGEE X50", 9f, muted))
+        header.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
+        val vehicleName = label("X50  |  PRESTIGE", 11f, silver, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(12, 8, 12, 8)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(31, 35, 37)); cornerRadius = 8f
+                setStroke(1, line)
+            }
+        }
+        header.addView(vehicleName, LinearLayout.LayoutParams(-2, 38).apply { rightMargin = 16 })
+        statusView = text("●  СИСТЕМА ЗАПУСКАЕТСЯ", 10f, Color.rgb(169, 183, 174), Gravity.END)
+        header.addView(statusView)
+        root.addView(header, LinearLayout.LayoutParams(-1, -2))
+        root.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1))
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 10)
+        }
+
+        // Left column: direct access to vehicle systems, no nested menu maze.
+        val controls = card()
+        controls.addView(label("АВТОМОБИЛЬ", 10f, muted, true))
+        controls.addView(label("Управление системами", 17f, white, true))
+        controls.addView(label("Основные функции Belgee X50", 10f, muted))
+        val climateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        climateRow.addView(actionButton("КЛИМАТ", true) { showClimateMenu() }, weighted())
+        climateRow.addView(actionButton("ОБОГРЕВЫ") { showClimateMenu() }, weighted())
+        controls.addView(climateRow)
+        val bodyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bodyRow.addView(actionButton("ОКНА") { showVehicleMenu() }, weighted())
+        bodyRow.addView(actionButton("ЛЮК И ШТОРКА") { showVehicleMenu() }, weighted())
+        controls.addView(bodyRow)
+        controls.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = 9; bottomMargin = 8 })
+        controls.addView(label("БЫСТРЫЙ ДОСТУП", 10f, muted, true))
+        controls.addView(actionButton("СЦЕНАРИИ VOISK") { showPresetManager() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 5 })
+        controls.addView(actionButton("НАСТРОЙКИ ГОЛОСА") { showVoiceSettings() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
+        controls.addView(actionButton("ДИАГНОСТИКА СИСТЕМЫ") { showDiagnostics() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
+        body.addView(controls, LinearLayout.LayoutParams(0, -1, 1.06f).apply { rightMargin = 10 })
+
+        // Center column: understated metal identity instead of a sci-fi avatar.
+        val center = card(Color.rgb(22, 25, 26)).apply {
+            gravity = Gravity.CENTER
+            setPadding(10, 10, 10, 10)
+        }
+        center.addView(label("ВАШ ГОЛОСОВОЙ ПОМОЩНИК", 10f, muted, true).apply { gravity = Gravity.CENTER })
+        center.addView(MatildaAvatarView(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        center.addView(label("МАТИЛЬДА", 18f, silver, true).apply { gravity = Gravity.CENTER })
+        center.addView(label("Всегда готова помочь в дороге", 10f, muted).apply { gravity = Gravity.CENTER })
+        body.addView(center, LinearLayout.LayoutParams(0, -1, 0.88f).apply { rightMargin = 10 })
+
+        // Right column: readable recognition and execution feedback.
+        val voice = card(panelRaised)
+        voice.addView(label("ГОЛОСОВОЕ УПРАВЛЕНИЕ", 10f, muted, true))
+        voice.addView(label("Слушаю вас", 24f, white, true))
+        transcriptView = label("Скажите команду или нажмите кнопку ниже", 14f, Color.rgb(211, 214, 213))
+        transcriptView.minHeight = 82
+        voice.addView(transcriptView)
+        voice.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = 5; bottomMargin = 8 })
+        voice.addView(label("ОТВЕТ СИСТЕМЫ", 10f, muted, true))
+        resultView = label("Голосовая система готовится к работе", 12f, Color.rgb(190, 196, 196))
+        resultView.minHeight = 66
+        voice.addView(resultView)
+        listenButton = actionButton("НАЧАТЬ СЛУШАТЬ", true) { startRecognition() }
+        voice.addView(listenButton, LinearLayout.LayoutParams(-1, 54).apply { topMargin = 8 })
+        voice.addView(actionButton("ОСТАНОВИТЬ ПРОСЛУШИВАНИЕ") { stopRecognition() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
+        voice.addView(actionButton("ЯНДЕКС / АЛИСА") { showAliceInfo() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
+        body.addView(voice, LinearLayout.LayoutParams(0, -1, 1.06f))
+        root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Persistent OEM-style bottom navigation.
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 8, 0, 0)
+        }
+        val navParams = { LinearLayout.LayoutParams(0, 50, 1f).apply { setMargins(4, 0, 4, 0) } }
+        nav.addView(actionButton("ГЛАВНАЯ", true) { setResult("Главный экран Матильды") }, navParams())
+        nav.addView(actionButton("АВТОМОБИЛЬ") { showVehicleMenu() }, navParams())
+        nav.addView(actionButton("АЛИСА") { showAliceInfo() }, navParams())
+        nav.addView(actionButton("НАСТРОЙКИ") { showSettingsMenu() }, navParams())
+        root.addView(nav, LinearLayout.LayoutParams(-1, 58))
+        setContentView(root)
+    }
+
+    private fun showVehicleMenu() {
+        val items = arrayOf("Проверить распознавание автомобильной команды", "Климат и обогревы", "Окна, люк и шторка", "Пресеты и сценарии VOISK", "Отменить выполняемый сценарий", "Диагностика автомобильного адаптера")
+        AlertDialog.Builder(this).setTitle("АВТОМОБИЛЬ • BELGEE X50").setItems(items) { _, which ->
+            when (which) {
+                0 -> testCommand()
+                1 -> showClimateMenu()
+                2 -> setResult("Управление окнами, люком и шторкой доступно голосовыми командами через VOISK. Физическое выполнение требует проверки на ГУ с Lunaris.")
+                3 -> showPresetManager()
+                4 -> cancelPresetExecution()
+                5 -> showDiagnostics()
+            }
+        }.setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun showClimateMenu() {
+        AlertDialog.Builder(this).setTitle("КЛИМАТ И ОБОГРЕВЫ")
+            .setMessage("Подключённые маршруты VOISK/Lunaris: климат, AUTO, рециркуляция, A/C, MAX, температура, вентилятор, направление обдува, подогревы сидений и руля, форсунки, зоны стеклоочистителей, заднее и лобовое стекло.\n\nКоманды выполняются голосом. Отправка сигнала Lunaris сама по себе не подтверждает физическое действие.")
+            .setPositiveButton("Проверить словарь") { _, _ -> testCommand() }
+            .setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun showAliceInfo() {
+        AlertDialog.Builder(this).setTitle("АЛИСА • ИНТЕГРАЦИЯ")
+            .setMessage("Раздел подготовлен под совместимую интеграцию Алисы. На текущем этапе не запускаем и не меняем Groq, Vosk или TTS без отдельного решения. Для интеграции Алисы потребуется проверить доступные на головном устройстве компоненты и разрешённые способы взаимодействия.")
+            .setPositiveButton("Понятно", null).show()
+    }
+
+    private fun showSettingsMenu() {
+        val items = arrayOf("Настройки распознавания и речи", "Выбрать ZIP-модель Vosk", "Диагностика", "Редактор синонимов VOISK", "Конструктор сценариев VOISK", "Bluetooth-контакты", "Синхронизировать телефонную книгу", "Ячейки приложений 1–5", "Настроить Split-экран", "Экспорт настроек", "Импорт настроек", "Тест голоса", "Последняя распознанная команда — аудио")
+        AlertDialog.Builder(this).setTitle("НАСТРОЙКИ МАТИЛЬДЫ").setItems(items) { _, which ->
+            when (which) {
+                0 -> showVoiceSettings()
+                1 -> chooseModel()
+                2 -> showDiagnostics()
+                3 -> showSynonymEditor()
+                4 -> showPresetManager()
+                5 -> showContacts()
+                6 -> syncContacts()
+                7 -> AlertDialog.Builder(this).setTitle("ВЫБЕРИ ЯЧЕЙКУ ПРИЛОЖЕНИЯ")
+                    .setItems(arrayOf("Ячейка 1", "Ячейка 2", "Ячейка 3", "Ячейка 4", "Ячейка 5")) { _, cell -> showAppCellPicker(cell + 1) }
+                    .setNegativeButton("Отмена", null).show()
+                8 -> configureDefaultSplit()
+                9 -> exportSettings()
+                10 -> importSettings()
+                11 -> speak("Привет! Я Матильда. Голосовая система готова.")
+                12 -> playLastCommandAudio()
+            }
+        }.setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun text(value: String, size: Float, color: Int, gravityValue: Int) = TextView(this).apply {
+        text = value; textSize = size; setTextColor(color); gravity = gravityValue
+        setPadding(12, 14, 12, 14)
+    }
+    private fun weighted() = LinearLayout.LayoutParams(0, 56, 1f).apply { setMargins(4, 5, 4, 5) }
+    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; textSize = 12f; setTextColor(Color.rgb(235, 237, 236))
+        setBackgroundColor(Color.rgb(38, 42, 44)); isAllCaps = false
+        setOnClickListener { action() }
+    }
+    private fun setStatus(message: String) { runOnUiThread { statusView.text = message } }
+    private fun setResult(message: String) { runOnUiThread { resultView.text = message } }
+
+        private fun showPresetManager() {
+        val presets = presetStore.all()
+        val labels = presets.map { preset ->
+            val details = preset.steps.joinToString(" → ") { it.describe() }
+            "${preset.name}  •  $details"
+        }.toMutableList()
+        labels += "＋ Создать сценарий"
+        AlertDialog.Builder(this).setTitle("КОНСТРУКТОР СЦЕНАРИЕВ VOISK")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == presets.size) showPresetEditor(null) else {
+                    val selected = presets[which]
+                    AlertDialog.Builder(this).setTitle(selected.name)
+                        .setMessage("Фразы: ${selected.phrase.ifBlank { "не заданы" }}\nШаги:\n${selected.steps.mapIndexed { i, step -> "${i + 1}. ${step.describe()}" }.joinToString("\n")}\n\nПауза между шагами: ${selected.delayMs} мс")
+                        .setPositiveButton("Выполнить") { _, _ -> executePreset(selected) }
+                        .setNeutralButton("Изменить") { _, _ -> showPresetEditor(selected) }
+                        .setNegativeButton("Удалить", null)
+                        .create().also { dialog ->
+                            dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                                presetStore.delete(selected.id); dialog.dismiss(); showPresetManager()
+                            } }
+                            dialog.show()
+                        }
+                }
+            }.setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun showPresetEditor(existing: CommandPresetStore.Preset?) {
+        val steps = (existing?.steps ?: emptyList()).toMutableList()
+        val name = android.widget.EditText(this).apply { hint = "Название сценария"; setText(existing?.name.orEmpty()) }
+        val phrase = android.widget.EditText(this).apply { hint = "Голосовые фразы через запятую"; setText(existing?.phrase.orEmpty()) }
+        val code = android.widget.EditText(this).apply { hint = "Код VOISK или несколько через +"; inputType = 2 }
+        val delay = android.widget.EditText(this).apply { hint = "Пауза между шагами, мс"; inputType = 2; setText((existing?.delayMs ?: 0L).toString()) }
+        val list = text("", 13f, Color.WHITE, Gravity.START)
+        fun refresh() { list.text = if (steps.isEmpty()) "Шаги пока не добавлены" else steps.mapIndexed { i, step -> "${i + 1}. ${step.describe()}" }.joinToString("\n") }
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0) }
+        panel.addView(name); panel.addView(phrase); panel.addView(delay); panel.addView(code)
+        panel.addView(button("＋ ДОБАВИТЬ КОМАНДУ VOISK") {
+            try {
+                val parsed = code.text.toString().split('+').map { it.trim().toInt() }
+                require(parsed.isNotEmpty() && parsed.size <= 64 && parsed.all { it >= 0 })
+                steps.addAll(parsed.map { CommandPresetStore.Step(CommandPresetStore.Step.TYPE_VEHICLE, code = it) })
+                code.text.clear(); refresh()
+            } catch (e: Exception) { Toast.makeText(this, "Введи корректные числовые коды через +", Toast.LENGTH_LONG).show() }
+        })
+        panel.addView(button("＋ ЗАПУСТИТЬ ПРИЛОЖЕНИЕ ИЗ ЯЧЕЙКИ") {
+            choosePresetCell("Выбери ячейку приложения") { cell ->
+                if (appCells.snapshot().none { it.number == cell }) Toast.makeText(this, "Ячейка $cell не настроена", Toast.LENGTH_SHORT).show()
+                else { steps += CommandPresetStore.Step(CommandPresetStore.Step.TYPE_APP, cell = cell); refresh() }
+            }
+        })
+        panel.addView(button("＋ SPLIT: ЛЕВОЕ + ПРАВОЕ ПРИЛОЖЕНИЕ") {
+            choosePresetCell("Выбери приложение слева") { left ->
+                choosePresetCell("Выбери приложение справа") { right ->
+                    if (left == right) Toast.makeText(this, "Для Split нужны две разные ячейки", Toast.LENGTH_SHORT).show()
+                    else if (appCells.snapshot().none { it.number == left } || appCells.snapshot().none { it.number == right }) Toast.makeText(this, "Сначала настрой обе ячейки приложений", Toast.LENGTH_SHORT).show()
+                    else { steps += CommandPresetStore.Step(CommandPresetStore.Step.TYPE_SPLIT, leftCell = left, rightCell = right); refresh() }
+                }
+            }
+        })
+        panel.addView(button("УПРАВЛЕНИЕ ШАГАМИ: ИЗМЕНИТЬ / ПЕРЕМЕСТИТЬ / УДАЛИТЬ") {
+            if (steps.isEmpty()) { Toast.makeText(this, "Сначала добавь шаги", Toast.LENGTH_SHORT).show(); return@button }
+            val labels = steps.mapIndexed { i, step -> "${i + 1}. ${step.describe()}" }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("Выбери шаг сценария").setItems(labels) { _, index ->
+                val selected = steps[index]
+                val actions = if (selected.type == CommandPresetStore.Step.TYPE_VEHICLE)
+                    arrayOf("Изменить код VOISK", "Переместить выше", "Переместить ниже", "Удалить шаг")
+                else arrayOf("Изменить параметры шага", "Переместить выше", "Переместить ниже", "Удалить шаг")
+                AlertDialog.Builder(this).setTitle("Шаг ${index + 1}").setItems(actions) { _, action ->
+                    when (action) {
+                        0 -> if (selected.type == CommandPresetStore.Step.TYPE_VEHICLE) {
+                            val edit = android.widget.EditText(this).apply { inputType = 2; setText(selected.code.toString()) }
+                            AlertDialog.Builder(this).setTitle("Код VOISK").setView(edit)
+                                .setPositiveButton("Применить") { _, _ ->
+                                    val newCode = edit.text.toString().trim().toIntOrNull()
+                                    if (newCode == null || newCode < 0 || voisk.commandForCode(newCode) == null) Toast.makeText(this, "Такого кода нет в словаре VOISK", Toast.LENGTH_LONG).show()
+                                    else { steps[index] = selected.copy(code = newCode); refresh() }
+                                }.setNegativeButton("Отмена", null).show()
+                        } else if (selected.type == CommandPresetStore.Step.TYPE_APP) {
+                            choosePresetCell("Новая ячейка приложения") { cell ->
+                                if (!appCells.isAvailable(cell)) Toast.makeText(this, "Ячейка не настроена или приложение недоступно", Toast.LENGTH_SHORT).show()
+                                else { steps[index] = selected.copy(cell = cell); refresh() }
+                            }
+                        } else {
+                            choosePresetCell("Новое приложение слева") { left -> choosePresetCell("Новое приложение справа") { right ->
+                                if (left == right || !appCells.isAvailable(left) || !appCells.isAvailable(right)) Toast.makeText(this, "Выбери две разные настроенные ячейки", Toast.LENGTH_SHORT).show()
+                                else { steps[index] = selected.copy(leftCell = left, rightCell = right); refresh() }
+                            } }
+                        }
+                        1, 2 -> {
+                            val target = if (action == 1) index - 1 else index + 1
+                            if (target in steps.indices) { val moved = steps.removeAt(index); steps.add(target, moved); refresh() }
+                        }
+                        3 -> { steps.removeAt(index); refresh() }
+                    }
+                }.setNegativeButton("Отмена", null).show()
+            }.setNegativeButton("Закрыть", null).show()
+        })
+        panel.addView(button("ПРОВЕРИТЬ СЦЕНАРИЙ ПЕРЕД СОХРАНЕНИЕМ") {
+            try {
+                require(name.text.toString().isNotBlank()) { "Укажи название сценария" }
+                require(steps.isNotEmpty()) { "Добавь хотя бы один шаг" }
+                require(steps.size <= 64) { "Максимум 64 шага" }
+                val pause = delay.text.toString().trim().toLongOrNull() ?: 0L
+                require(pause in 0L..60_000L) { "Пауза должна быть от 0 до 60000 мс" }
+                steps.forEachIndexed { index, step -> when (step.type) {
+                    CommandPresetStore.Step.TYPE_VEHICLE -> require(voisk.commandForCode(step.code) != null) { "Шаг ${index + 1}: код ${step.code} отсутствует в словаре" }
+                    CommandPresetStore.Step.TYPE_APP -> require(appCells.isAvailable(step.cell)) { "Шаг ${index + 1}: приложение в ячейке ${step.cell} недоступно" }
+                    CommandPresetStore.Step.TYPE_SPLIT -> require(step.leftCell != step.rightCell && appCells.isAvailable(step.leftCell) && appCells.isAvailable(step.rightCell)) { "Шаг ${index + 1}: проверь обе ячейки Split" }
+                } }
+                Toast.makeText(this, "Проверка пройдена: ${steps.size} шагов. Сценарий можно сохранить.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) { Toast.makeText(this, e.message ?: "Проверка не пройдена", Toast.LENGTH_LONG).show() }
+        })
+        panel.addView(list)
+        refresh()
+        AlertDialog.Builder(this).setTitle(if (existing == null) "НОВЫЙ СЦЕНАРИЙ" else "РЕДАКТИРОВАТЬ СЦЕНАРИЙ").setView(panel)
+            .setPositiveButton("Сохранить", null).setNegativeButton("Отмена", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        try {
+                            val pause = delay.text.toString().trim().toLongOrNull() ?: 0L
+                            presetStore.saveSteps(name.text.toString(), phrase.text.toString(), steps, pause, existing?.id)
+                            dialog.dismiss(); Toast.makeText(this, "Сценарий сохранён", Toast.LENGTH_SHORT).show(); showPresetManager()
+                        } catch (e: Exception) { Toast.makeText(this, e.message ?: "Проверь сценарий", Toast.LENGTH_LONG).show() }
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun choosePresetCell(title: String, selected: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setItems((1..5).map { cell ->
+            val label = appCells.label(cell) ?: "не настроена"
+            "$cell — $label"
+        }.toTypedArray()) { _, which -> selected(which + 1) }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun configureDefaultSplit() {
+        choosePresetCell("Приложение слева") { left ->
+            choosePresetCell("Приложение справа") { right ->
+                if (left == right) {
+                    setResult("Для Split выбери две разные ячейки")
+                } else if (appCells.snapshot().none { it.number == left } || appCells.snapshot().none { it.number == right }) {
+                    setResult("Сначала настрой выбранные ячейки приложений")
+                } else {
+                    splitScreen.setDefaultCells(left, right)
+                    setResult("Split по умолчанию: ${appCells.label(left)} слева + ${appCells.label(right)} справа")
+                }
+            }
+        }
+    }
+
+    private fun cancelPresetExecution() {
+        val handler = activePresetHandler
+        if (handler == null) {
+            setResult("Активного сценария нет")
             return
         }
+        activePresetRunId++
+        handler.removeCallbacksAndMessages(null)
+        controller.cancelPending()
+        activePresetHandler = null
+        setResult("Выполнение сценария отменено. Уже отправленные сигналы отменить нельзя.")
+    }
 
-        dashboard.updateResult(
-            "Найдена команда: ${match.phrase}\nКод: ${match.code}"
-        )
+    private fun executePreset(preset: CommandPresetStore.Preset) {
+        val steps = preset.steps
+        if (steps.isEmpty()) { setResult("Сценарий пуст"); return }
 
-        try {
-            val result = controller.execute(match)
+        // Validate every step before the first side effect.
+        for ((index, step) in steps.withIndex()) {
+            when (step.type) {
+                CommandPresetStore.Step.TYPE_VEHICLE -> {
+                    val match = voisk.commandForCode(step.code)
+                    if (match == null) { setResult("Сценарий не запущен: код ${step.code} не найден (шаг ${index + 1})"); return }
+                    val command = VehicleCommand(match.phrase, match.normalized, match.category, match.code, match.action, match.actionCodes)
+                    if (!controller.canHandle(command)) { setResult("Сценарий не запущен: Lunaris не поддерживает код ${step.code} (шаг ${index + 1})"); return }
+                }
+                CommandPresetStore.Step.TYPE_APP -> if (!appCells.isAvailable(step.cell)) {
+                    setResult("Сценарий не запущен: приложение в ячейке ${step.cell} не настроено или недоступно (шаг ${index + 1})"); return
+                }
+                CommandPresetStore.Step.TYPE_SPLIT -> if (step.leftCell == step.rightCell || !appCells.isAvailable(step.leftCell) || !appCells.isAvailable(step.rightCell)) {
+                    setResult("Сценарий не запущен: проверь две разные настроенные ячейки Split (шаг ${index + 1})"); return
+                }
+                else -> { setResult("Сценарий не запущен: неизвестный тип шага ${index + 1}"); return }
+            }
+        }
 
-            if (result == null) {
-                resultText.text =
-                    "Команда найдена, но не поддерживается контроллером\n\n" +
-                        "Фраза: ${match.phrase}\n" +
-                        "Код: ${match.code}\n" +
-                        "Действие: ${match.action}"
+        // A new run supersedes callbacks from the previous scenario and any
+        // controller-owned delayed macro tail (for example, timed airing).
+        activePresetHandler?.removeCallbacksAndMessages(null)
+        controller.cancelPending()
+        val handler = Handler(Looper.getMainLooper())
+        activePresetHandler = handler
+        val runId = ++activePresetRunId
+        setResult("Сценарий «${preset.name}» проверен. Выполняю ${steps.size} шагов… Для остановки нажми «ОТМЕНИТЬ СЦЕНАРИЙ».")
 
-                speak("Эта автомобильная команда пока не поддерживается.")
+        fun finish(message: String) {
+            if (activePresetRunId != runId) return
+            handler.removeCallbacksAndMessages(null)
+            activePresetHandler = null
+            setResult(message)
+        }
+
+        fun runStep(index: Int) {
+            if (activePresetRunId != runId) return
+            if (index >= steps.size) {
+                finish("Сценарий «${preset.name}» завершён. Передача сигналов не подтверждает физическое выполнение автомобиля.")
                 return
             }
-
-            Log.d(
-                TAG,
-                "Команда отправлена: ${result.sent}, " +
-                    "описание: ${result.description}"
-            )
-
-            resultText.text =
-                "Команда найдена: ${match.phrase}\n" +
-                    "Код: ${match.code}\n" +
-                    "Отправлено сигналов: ${result.sent}\n" +
-                    "Контроллер: Lunaris\n\n" +
-                    "Отправка сигнала не подтверждает физическое выполнение."
-
-            speak(
-                (result.description.ifBlank { "Сигнал отправлен" }) +
-                    ". Проверь выполнение на автомобиле."
-            )
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка выполнения автомобильной команды", e)
-
-            resultText.text =
-                "Ошибка автомобильной команды:\n${e.message}"
-
-            speak("Не удалось отправить автомобильную команду.")
-        }
-    }
-
-    // НАСТРОЙКИ
-
-    private fun showAISettings() {
-        val input = EditText(this).apply {
-            hint = "Вставь API-ключ Groq"
-            inputType =
-                InputType.TYPE_CLASS_TEXT or
-                    InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-            setText(getGroqApiKey())
-        }
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 10, 40, 10)
-            addView(input)
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Настройки Матильды")
-            .setMessage("Введи API-ключ Groq. Ключ будет сохранён на устройстве.")
-            .setView(container)
-            .setPositiveButton("СОХРАНИТЬ") { _, _ ->
-                val key = input.text.toString().trim()
-
-                if (key.isNotEmpty()) {
-                    preferences.edit()
-                        .putString("groq_api_key", key)
-                        .apply()
-
-                    synchronized(conversationHistory) {
-                        conversationHistory.clear()
-                    }
-
-                    dashboard.updateStatus("Ключ Groq сохранён")
-                    resultText.text = "Онлайн-ИИ Матильды настроен"
-                    speak("Ключ сохранён.")
-                } else {
-                    dashboard.updateStatus("Ключ не введён")
-                }
-            }
-            .setNeutralButton("УДАЛИТЬ КЛЮЧ") { _, _ ->
-                preferences.edit()
-                    .remove("groq_api_key")
-                    .apply()
-
-                synchronized(conversationHistory) {
-                    conversationHistory.clear()
-                }
-
-                dashboard.updateStatus("Ключ удалён")
-                resultText.text = "Онлайн-ИИ отключён"
-            }
-            .setNegativeButton("ОТМЕНА", null)
-            .show()
-    }
-
-    private fun getGroqApiKey(): String {
-        return preferences.getString("groq_api_key", "") ?: ""
-    }
-
-    // ВОССТАНОВЛЕНИЕ VOSK
-
-    private fun restoreSavedModel() {
-        val extractDir = File(filesDir, "vosk_extract")
-
-        if (!extractDir.exists()) {
-            dashboard.updateStatus(
-                "Микрофон доступен. Выбери ZIP-модель Vosk"
-            )
-            dashboard.updateVosk("Vosk: ожидаю модель")
-            return
-        }
-
-        if (modelLoading) return
-
-        modelLoading = true
-        dashboard.updateStatus("Восстанавливаю голосовую модель...")
-
-        executor.execute {
-            var restoredModel: Model? = null
-
-            try {
-                val directory = findModelDirectory(extractDir)
-                    ?: throw IllegalStateException("Сохранённая модель не найдена")
-
-                restoredModel = Model(directory.absolutePath)
-
-                handler.post {
-                    if (isFinishing || isDestroyed) {
-                        restoredModel?.close()
-                        restoredModel = null
-                        modelLoading = false
-                        return@post
-                    }
-
-                    model = restoredModel
-                    restoredModel = null
-                    modelLoading = false
-
-                    dashboard.updateStatus("Модель Vosk восстановлена")
-                    resultText.text =
-                        "Матильда готова. ZIP повторно выбирать не нужно."
-
-                    dashboard.updateVosk("Vosk: модель загружена")
-                }
-
-            } catch (e: Exception) {
-                restoredModel?.close()
-                Log.e(TAG, "Ошибка восстановления модели", e)
-
-                handler.post {
-                    modelLoading = false
-
-                    if (!isFinishing && !isDestroyed) {
-                        dashboard.updateStatus(
-                            "Модель не восстановлена. Выбери ZIP повторно."
-                        )
-
-                        dashboard.updateVosk("Ошибка загрузки модели")
-                    }
-                }
-            }
-        }
-    }
-
-    // TTS
-
-    private fun initializeTts() {
-        tts = TextToSpeech(this) { result ->
-            if (result == TextToSpeech.SUCCESS) {
-                val engine = tts ?: return@TextToSpeech
-
-                val languageResult =
-                    engine.setLanguage(Locale("ru", "RU"))
-
-                if (
-                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    ttsReady = false
-                    dashboard.updateStatus(
-                        "Не установлен русский голос TTS"
-                    )
-                    return@TextToSpeech
-                }
-
-                ttsReady = true
-                engine.setSpeechRate(1.0f)
-                engine.setPitch(1.0f)
-
-                engine.setOnUtteranceProgressListener(
-                    object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            isSpeaking = true
-
-                            handler.post {
-                                if (!isFinishing && !isDestroyed) {
-                                    dashboard.updateStatus(
-                                        "Матильда отвечает..."
-                                    )
-                                }
-                            }
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            handler.post {
-                                if (!isFinishing && !isDestroyed) {
-                                    finishSpeech()
-                                }
-                            }
-                        }
-
-                        override fun onStop(
-                            utteranceId: String?,
-                            interrupted: Boolean
-                        ) {
-                            isSpeaking = false
-                        }
-
-                        @Deprecated("Совместимость")
-                        override fun onError(utteranceId: String?) {
-                            finishSpeechWithError()
-                        }
-
-                        override fun onError(
-                            utteranceId: String?,
-                            errorCode: Int
-                        ) {
-                            Log.e(TAG, "Ошибка TTS: $errorCode")
-                            finishSpeechWithError()
-                        }
-                    }
-                )
-
-                dashboard.updateVosk(
-                    if (model != null) {
-                        "Vosk: модель загружена\nTTS: готов"
-                    } else {
-                        "Vosk: ожидаю модель\nTTS: готов"
-                    }
-                )
-
-                if (model != null) {
-                    dashboard.updateStatus("Матильда готова")
-                } else if (!modelLoading) {
-                    dashboard.updateStatus(
-                        "Голос готов. Ожидаю модель Vosk"
-                    )
-                }
-
-            } else {
-                ttsReady = false
-                dashboard.updateStatus("Не удалось запустить TTS")
-                dashboard.updateVosk("Ошибка запуска TTS")
-            }
-        }
-    }
-
-    private fun finishSpeech() {
-        isSpeaking = false
-        dashboard.updateStatus("Матильда готова")
-
-        if (resumeAfterSpeech && !isFinishing && !isDestroyed) {
-            resumeAfterSpeech = false
-
-            handler.postDelayed({
-                if (!isFinishing && !isDestroyed && speechService == null) {
-                    startRecognition()
-                }
-            }, 500)
-        }
-    }
-
-    private fun finishSpeechWithError() {
-        handler.post {
-            if (!isFinishing && !isDestroyed) {
-                finishSpeech()
-            }
-        }
-    }
-
-    private fun speak(text: String) {
-        if (!ttsReady || tts == null) {
-            dashboard.updateStatus(
-                "Русский голос TTS пока недоступен"
-            )
-            return
-        }
-
-        resumeAfterSpeech = resumeAfterSpeech || speechService != null
-        releaseRecognizer()
-
-        isSpeaking = true
-        dashboard.updateStatus("Матильда отвечает...")
-
-        val result = tts?.speak(
-            text,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "matilda_reply"
-        )
-
-        if (result == TextToSpeech.ERROR) {
-            isSpeaking = false
-            dashboard.updateStatus("Ошибка воспроизведения голоса")
-            finishSpeechWithError()
-        }
-    }
-
-    // ОБРАБОТКА РЕЧИ
-
-    private fun respondToSpeech(recognizedText: String) {
-        if (processCarCommand(recognizedText)) return
-
-        val phrase = recognizedText
-            .lowercase(Locale.ROOT)
-            .replace("ё", "е")
-            .trim()
-
-        val answer = when {
-            phrase.contains("привет") ->
-                "Привет! Я Матильда. Рада тебя слышать."
-
-            phrase.contains("как дела") ->
-                "Всё отлично. Я готова к работе."
-
-            phrase.contains("кто ты") ->
-                "Я Матильда, твой автомобильный голосовой помощник."
-
-            phrase.contains("как тебя зовут") ->
-                "Меня зовут Матильда."
-
-            phrase.contains("что ты умеешь") ->
-                "Я умею распознавать голосовые команды и управлять функциями автомобиля."
-
-            phrase.contains("спасибо") ->
-                "Всегда пожалуйста."
-
-            phrase.contains("пока") ->
-                "До встречи. Буду ждать твоих команд."
-
-            phrase.contains("ты меня слышишь") ->
-                "Да, я тебя отлично слышу."
-
-            phrase.contains("ты работаешь") ->
-                "Да, я работаю. Голосовая система активна."
-
-            else ->
-                "Я услышала тебя. Пока я умею выполнять автомобильные команды и поддерживать простые разговорные фразы."
-        }
-
-        speak(answer)
-    }
-
-    // ОНЛАЙН-ИИ GROQ — СОХРАНЁН, АВТОМАТИЧЕСКИ НЕ ЗАПУСКАЕТСЯ
-
-    private fun askOnlineAI(userText: String) {
-        val apiKey = getGroqApiKey()
-
-        if (apiKey.isBlank()) {
-            speak("Сначала добавь ключ Groq в настройках.")
-            return
-        }
-
-        if (aiRequestInProgress) {
-            dashboard.updateStatus("Подожди, я ещё отвечаю")
-            return
-        }
-
-        aiRequestInProgress = true
-        resumeAfterSpeech = true
-        releaseRecognizer()
-
-        dashboard.updateStatus("Матильда думает...")
-        resultText.text = userText
-
-        val historySnapshot = synchronized(conversationHistory) {
-            conversationHistory.toList()
-        }
-
-        aiExecutor.execute {
-            var answer: String? = null
-            var errorMessage: String? = null
-            var connection: HttpURLConnection? = null
-
-            try {
-                val messages = JSONArray()
-
-                messages.put(
-                    JSONObject()
-                        .put("role", "system")
-                        .put(
-                            "content",
-                            "Ты Матильда — дружелюбный русскоязычный голосовой помощник Belgee X50. " +
-                                "Отвечай естественно и по существу. Не утверждай, что выполнила автомобильную команду, " +
-                                "если фактически не управляла автомобилем."
-                        )
-                )
-
-                historySnapshot.forEach {
-                    messages.put(
-                        JSONObject()
-                            .put("role", it.role)
-                            .put("content", it.content)
-                    )
-                }
-
-                messages.put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("content", userText)
-                )
-
-                val body = JSONObject()
-                    .put("model", GROQ_MODEL)
-                    .put("messages", messages)
-                    .put("temperature", 0.7)
-                    .put("max_completion_tokens", 512)
-
-                connection =
-                    URL(GROQ_URL).openConnection() as HttpURLConnection
-
-                connection.requestMethod = "POST"
-                connection.connectTimeout = 20000
-                connection.readTimeout = 45000
-                connection.doOutput = true
-
-                connection.setRequestProperty(
-                    "Authorization",
-                    "Bearer $apiKey"
-                )
-
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=UTF-8"
-                )
-
-                connection.setRequestProperty(
-                    "Accept",
-                    "application/json"
-                )
-
-                connection.outputStream.use {
-                    it.write(body.toString().toByteArray(Charsets.UTF_8))
-                }
-
-                val responseCode = connection.responseCode
-
-                val stream = if (responseCode in 200..299) {
-                    connection.inputStream
-                } else {
-                    connection.errorStream
-                }
-
-                val response =
-                    stream?.bufferedReader()?.use { it.readText() } ?: ""
-
-                if (responseCode !in 200..299) {
-                    throw IllegalStateException(
-                        "HTTP $responseCode\n${response.take(1500)}"
-                    )
-                }
-
-                val json = JSONObject(response)
-
-                answer = json.getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .optString("content", "")
-                    .trim()
-
-                if (answer.isNullOrBlank()) {
-                    throw IllegalStateException("ИИ вернул пустой ответ")
-                }
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Ошибка онлайн-ИИ", e)
-                errorMessage =
-                    e.message ?: "Неизвестная ошибка подключения"
-
-            } finally {
-                connection?.disconnect()
-            }
-
-            handler.post {
-                aiRequestInProgress = false
-
-                if (isFinishing || isDestroyed) return@post
-
-                if (answer != null) {
-                    synchronized(conversationHistory) {
-                        conversationHistory.add(
-                            ChatMessage("user", userText)
-                        )
-
-                        conversationHistory.add(
-                            ChatMessage("assistant", answer!!)
-                        )
-
-                        while (conversationHistory.size > 12) {
-                            conversationHistory.removeAt(0)
-                        }
-                    }
-
-                    resultText.text = answer
-                    speak(answer!!)
-
-                } else {
-                    dashboard.updateStatus("Ошибка онлайн-ИИ")
-                    resultText.text =
-                        errorMessage ?: "Неизвестная ошибка"
-
-                    speak("Не удалось получить ответ от онлайн-сервиса.")
-                }
-            }
-        }
-    }
-
-    // МИКРОФОН
-
-    private fun updateMicrophoneStatus() {
-        if (
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            dashboard.updateStatus(
-                if (model == null) {
-                    "Микрофон доступен. Ожидаю модель Vosk"
-                } else {
-                    "Русская модель загружена. Матильда готова"
-                }
-            )
-
-        } else {
-            dashboard.updateStatus(
-                "Необходимо разрешение микрофона"
-            )
-        }
-    }
-
-    private fun chooseModelFile() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/zip"
-        }
-
-        startActivityForResult(intent, MODEL_FILE_REQUEST_CODE)
-    }
-
-    @Deprecated("Совместимость с Android 9")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        if (
-            requestCode == MODEL_FILE_REQUEST_CODE &&
-            resultCode == RESULT_OK
-        ) {
-            data?.data?.let { installModel(it) }
-        }
-    }
-
-    // УСТАНОВКА VOSK
-
-    private fun installModel(uri: Uri) {
-        if (modelLoading) return
-
-        resumeAfterSpeech = false
-        releaseRecognizer()
-
-        try {
-            model?.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка закрытия старой модели", e)
-        }
-
-        model = null
-        modelLoading = true
-
-        dashboard.updateStatus("Установка голосовой модели...")
-        dashboard.updateVosk("Vosk: установка модели")
-
-        executor.execute {
-            var loadedModel: Model? = null
-
-            try {
-                val zipFile = File(cacheDir, "vosk-model.zip")
-
-                contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) {
-                        "Не удалось открыть ZIP"
-                    }
-
-                    FileOutputStream(zipFile).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-
-                val extractDir = File(filesDir, "vosk_extract")
-
-                deleteDirectory(extractDir)
-                extractDir.mkdirs()
-
-                var totalSize = 0L
-
-                ZipInputStream(
-                    zipFile.inputStream().buffered()
-                ).use { zip ->
-
-                    var entry = zip.nextEntry
-
-                    while (entry != null) {
-                        val outputFile = File(extractDir, entry.name)
-
-                        val rootPath =
-                            extractDir.canonicalPath + File.separator
-
-                        require(
-                            outputFile.canonicalPath.startsWith(rootPath)
-                        ) {
-                            "Недопустимый путь внутри ZIP"
-                        }
-
-                        if (entry.isDirectory) {
-                            outputFile.mkdirs()
-
-                        } else {
-                            outputFile.parentFile?.mkdirs()
-
-                            FileOutputStream(outputFile).use { output ->
-                                val buffer = ByteArray(8192)
-
-                                while (true) {
-                                    val count = zip.read(buffer)
-
-                                    if (count == -1) break
-
-                                    totalSize += count
-
-                                    require(
-                                        totalSize <= MAX_UNPACKED_SIZE
-                                    ) {
-                                        "Размер модели слишком большой"
+            val step = steps[index]
+            val outcome: String
+            val succeeded: Boolean
+            when (step.type) {
+                CommandPresetStore.Step.TYPE_VEHICLE -> {
+                    val match = voisk.commandForCode(step.code)
+                    if (match == null) { finish("Сценарий остановлен: код ${step.code} исчез из словаря (шаг ${index + 1})"); return }
+                    val command = VehicleCommand(match.phrase, match.normalized, match.category, match.code, match.action, match.actionCodes)
+                    val result = controller.execute(command)
+                    succeeded = result.status == VehicleCommandStatus.SENT
+                    outcome = if (succeeded) "Сигнал VOISK ${step.code} передан в Lunaris" else "${result.status}: ${result.description}"
                                     }
-
-                                    output.write(buffer, 0, count)
-                                }
-                            }
-                        }
-
-                        zip.closeEntry()
-                        entry = zip.nextEntry
+                CommandPresetStore.Step.TYPE_APP -> {
+                    when (val result = appCells.launch(step.cell)) {
+                        is AppCellManager.LaunchResult.Started -> { succeeded = true; outcome = "Запущено приложение ${result.label}" }
+                        is AppCellManager.LaunchResult.NotConfigured -> { succeeded = false; outcome = "Ячейка ${step.cell} не настроена" }
+                        is AppCellManager.LaunchResult.Unavailable -> { succeeded = false; outcome = "Приложение ${result.packageName} недоступно" }
+                        is AppCellManager.LaunchResult.Failed -> { succeeded = false; outcome = "Ошибка запуска: ${result.reason}" }
                     }
                 }
-
-                val directory = findModelDirectory(extractDir)
-                    ?: throw IllegalStateException(
-                        "Папка модели Vosk не найдена"
-                    )
-
-                loadedModel = Model(directory.absolutePath)
-                zipFile.delete()
-
-                handler.post {
-                    if (isFinishing || isDestroyed) {
-                        loadedModel?.close()
-                        loadedModel = null
-                        modelLoading = false
-                        return@post
+                CommandPresetStore.Step.TYPE_SPLIT -> {
+                    when (val result = splitScreen.launch(step.leftCell, step.rightCell)) {
+                        is SplitScreenController.Result.Sent -> { succeeded = true; outcome = "Запрос Split передан: ${result.left} слева, ${result.right} справа" }
+                        is SplitScreenController.Result.NotConfigured -> { succeeded = false; outcome = "Ячейка ${result.cell} не настроена" }
+                        is SplitScreenController.Result.Unavailable -> { succeeded = false; outcome = "Приложение ${result.packageName} недоступно" }
+                        is SplitScreenController.Result.Failed -> { succeeded = false; outcome = "Ошибка Split: ${result.message}" }
                     }
-
-                    model = loadedModel
-                    loadedModel = null
-                    modelLoading = false
-
-                    dashboard.updateStatus(
-                        "Русская модель Vosk загружена"
-                    )
-                    resultText.text = "Матильда готова слушать"
-
-                    dashboard.updateVosk("Vosk: модель загружена")
                 }
-
-            } catch (e: Exception) {
-                loadedModel?.close()
-
-                Log.e(TAG, "Ошибка установки модели", e)
-
-                handler.post {
-                    modelLoading = false
-
-                    dashboard.updateStatus(
-                        "Ошибка установки модели:\n${e.message}"
-                    )
-
-                    dashboard.updateVosk("Ошибка установки модели")
-                }
+                else -> { finish("Сценарий остановлен: неизвестный тип шага ${index + 1}"); return }
+            }
+            setResult("Сценарий «${preset.name}»: шаг ${index + 1}/${steps.size}. $outcome")
+            if (!succeeded) {
+                finish("Сценарий «${preset.name}» остановлен на шаге ${index + 1}: $outcome. Следующие шаги не выполнялись.")
+                return
+            }
+            if (index + 1 < steps.size) {
+                handler.postDelayed({ runStep(index + 1) }, preset.delayMs)
+            } else {
+                finish("Сценарий «${preset.name}» завершён. Все шаги переданы; физическое выполнение автомобиля не подтверждено.")
             }
         }
+        runStep(0)
+    }
+
+    private fun exportSettings() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "matilda_voisk_settings.json")
+        }
+        startActivityForResult(intent, REQ_SETTINGS_EXPORT)
+    }
+
+    private fun importSettings() {
+        AlertDialog.Builder(this)
+            .setTitle("Импорт настроек VOISK")
+            .setMessage("Импорт заменит текущие пользовательские пресеты, ячейки приложений и пользовательские синонимы данными из выбранного JSON-файла. Сначала экспортируй резервную копию текущих настроек.")
+            .setPositiveButton("Выбрать файл") { _, _ ->
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                }
+                startActivityForResult(intent, REQ_SETTINGS_IMPORT)
+            }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun restoreModel() {
+        val dir = File(filesDir, "vosk_model")
+        val candidate = findModelDirectory(dir)
+        if (candidate != null) loadModel(candidate) else setStatus("МОДЕЛЬ VOSK НЕ УСТАНОВЛЕНА • ВЫБЕРИ ZIP")
+    }
+
+    private fun chooseModel() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "application/zip"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQ_MODEL)
+    }
+
+    @Deprecated("Legacy document picker callback retained for minSdk compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        if (requestCode == REQ_SETTINGS_EXPORT) {
+            runCatching {
+                contentResolver.openOutputStream(data.data!!)?.use { output -> output.write(settingsTransfer.exportJson().toByteArray(Charsets.UTF_8)) }
+                    ?: error("Не удалось открыть файл для записи")
+            }.onSuccess { setResult("Резервная копия настроек сохранена.") }
+                .onFailure { setResult("Ошибка экспорта: ${it.message}") }
+            return
+        }
+        if (requestCode == REQ_SETTINGS_IMPORT) {
+            runCatching {
+                val raw = contentResolver.openInputStream(data.data!!)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("Не удалось прочитать файл")
+                settingsTransfer.importJson(raw)
+                synonymIndex = VoiskSynonymIndex(this)
+                voisk = VoiskCommandEngine(this)
+            }.onSuccess { message ->
+                setResult(message + " Голосовой индекс обновлён без перезапуска.")
+                Toast.makeText(this, "Импорт завершён", Toast.LENGTH_LONG).show()
+            }.onFailure { setResult("Импорт отменён: ${it.message}") }
+            return
+        }
+        if (requestCode != REQ_MODEL) return
+        stopRecognition()
+        Thread {
+            try {
+                val target = File(filesDir, "vosk_model")
+                target.deleteRecursively(); target.mkdirs()
+                var total = 0L
+                contentResolver.openInputStream(data.data!!)?.use { input ->
+                    ZipInputStream(input).use { zip ->
+                        var entry = zip.nextEntry
+                        val root = target.canonicalFile
+                        while (entry != null) {
+                            val out = File(target, entry.name)
+                            if (!out.canonicalFile.path.startsWith(root.path + File.separator) && out.canonicalFile != root) throw SecurityException("Недопустимый путь в ZIP")
+                            if (entry.isDirectory) out.mkdirs() else {
+                                out.parentFile?.mkdirs()
+                                FileOutputStream(out).use { output ->
+                                    val buffer = ByteArray(8192); var n: Int
+                                    while (zip.read(buffer).also { n = it } > 0) {
+                                        total += n
+                                        if (total > MAX_MODEL_BYTES) throw IllegalArgumentException("Архив модели превышает 500 МБ")
+                                        output.write(buffer, 0, n)
+                                    }
+                                }
+                            }
+                            zip.closeEntry(); entry = zip.nextEntry
+                        }
+                    }
+                } ?: throw IllegalStateException("Не удалось открыть ZIP")
+                val modelDir = findModelDirectory(target) ?: throw IllegalArgumentException("В ZIP не найдена модель Vosk (am/conf)")
+                runOnUiThread { loadModel(modelDir) }
+            } catch (e: Exception) {
+                runOnUiThread { setStatus("ОШИБКА МОДЕЛИ: ${e.message}"); Toast.makeText(this, e.message, Toast.LENGTH_LONG).show() }
+            }
+        }.start()
     }
 
     private fun findModelDirectory(root: File): File? {
-        if (
-            File(root, "am").isDirectory &&
-            File(root, "conf").isDirectory
-        ) {
-            return root
-        }
-
-        val children = root.listFiles() ?: return null
-
-        for (child in children) {
-            if (child.isDirectory) {
-                val found = findModelDirectory(child)
-
-                if (found != null) return found
-            }
-        }
-
-        return null
+        if (!root.exists()) return null
+        if (File(root, "am").exists() && File(root, "conf").exists()) return root
+        return root.walkTopDown().maxDepth(5).firstOrNull { it.isDirectory && File(it, "am").exists() && File(it, "conf").exists() }
     }
 
-    private fun deleteDirectory(directory: File) {
-        if (directory.exists()) {
-            directory.listFiles()?.forEach {
-                if (it.isDirectory) {
-                    deleteDirectory(it)
-                } else {
-                    it.delete()
-                }
-            }
-
-            directory.delete()
-        }
-    }
-
-    // УПРАВЛЕНИЕ РАСПОЗНАВАНИЕМ
-
-    private fun releaseRecognizer() {
-        val oldService = speechService
-        val oldRecognizer = recognizer
-
-        speechService = null
-        recognizer = null
-
+    private fun loadModel(dir: File) {
         try {
-            oldService?.cancel()
-            oldService?.shutdown()
+            stopRecognition()
+            model?.close()
+            model = Model(dir.absolutePath)
+            setStatus("VOSK ГОТОВ • ${voisk.uniquePhrases} УНИКАЛЬНЫХ ФРАЗ")
+            setResult("Модель речи загружена. Можно начинать распознавание.")
         } catch (e: Exception) {
-            Log.e(TAG, "Ошибка остановки Vosk", e)
-        }
-
-        try {
-            oldRecognizer?.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка закрытия Recognizer", e)
+            setStatus("ОШИБКА ЗАГРУЗКИ VOSK: ${e.message}")
         }
     }
 
     private fun startRecognition() {
-        if (modelLoading) {
-            dashboard.updateStatus(
-                "Подожди, модель ещё загружается"
-            )
-            return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO); return
         }
-
-        val currentModel = model
-
-        if (currentModel == null) {
-            dashboard.updateStatus("Сначала установи модель Vosk")
-            return
-        }
-
-        if (!ttsReady) {
-            dashboard.updateStatus(
-                "Ожидаю готовности русского голоса TTS"
-            )
-            return
-        }
-
-        if (isSpeaking || aiRequestInProgress) return
-        if (speechService != null) return
-
-        if (
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                MICROPHONE_REQUEST_CODE
-            )
-            return
-        }
-
-        var newRecognizer: Recognizer? = null
-
+        val loaded = model
+        if (loaded == null) { setStatus("СНАЧАЛА ЗАГРУЗИ ZIP-МОДЕЛЬ VOSK"); return }
         try {
-            handlingResult = false
-
-            newRecognizer = Recognizer(
-                currentModel,
-                SAMPLE_RATE
+            stopSpeechOnly()
+            val activeRecognizer = Recognizer(loaded, 16000.0f)
+            recognizer = activeRecognizer
+            val endpointApplied = voiceSettings.applyTo(activeRecognizer)
+            if (!endpointApplied) setStatus("VOSK: API настройки задержек недоступен; используются параметры движка")
+            val minBytes = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            require(minBytes > 0) { "Устройство не поддерживает запись PCM 16 кГц" }
+            val recorder = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                16000,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBytes * 2, 4096)
             )
-
-            val newService = SpeechService(
-                newRecognizer,
-                SAMPLE_RATE
-            )
-
-            recognizer = newRecognizer
-            speechService = newService
-
-            val started = newService.startListening(this)
-
-            if (!started) {
-                throw IllegalStateException(
-                    "Vosk не смог запустить распознавание"
-                )
-            }
-
-            dashboard.updateStatus(
-                "Матильда слушает... Говори по-русски"
-            )
-            dashboard.setListening(true)
-
-            Log.d(TAG, "Распознавание запущено")
-
+            check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Не удалось инициализировать AudioRecord" }
+            audioRecord = recorder
+            listening = true; handlingResult = false
+            recorder.startRecording()
+            captureRunning = true
+            captureThread = Thread({ captureAudioLoop(recorder, activeRecognizer) }, "Matilda-Vosk-Audio").apply { start() }
+            listenButton.text = "СЛУШАЮ…"
+            setStatus("МИКРОФОН АКТИВЕН • VOSK + СОХРАНЕНИЕ ПОСЛЕДНЕЙ ФРАЗЫ")
         } catch (e: Exception) {
-            Log.e(TAG, "Ошибка запуска распознавания", e)
+            stopSpeechOnly()
+            listening = false
+            setStatus("ОШИБКА МИКРОФОНА: ${e.message}")
+            runOnUiThread { listenButton.text = "НАЧАТЬ СЛУШАТЬ" }
+        }
+    }
 
-            releaseRecognizer()
-
-            try {
-                newRecognizer?.close()
-            } catch (_: Exception) {
+    /** One AudioRecord owns the microphone; the same PCM frames feed Vosk and the local last-utterance buffer. */
+    private fun captureAudioLoop(recorder: AudioRecord, activeRecognizer: Recognizer) {
+        val buffer = ByteArray(4096)
+        val utterance = PcmUtteranceBuffer(MAX_UTTERANCE_BYTES)
+        try {
+            while (captureRunning && !Thread.currentThread().isInterrupted) {
+                val count = recorder.read(buffer, 0, buffer.size)
+                if (count <= 0) {
+                    if (count == AudioRecord.ERROR_INVALID_OPERATION || count == AudioRecord.ERROR_BAD_VALUE) {
+                        captureRunning = false
+                        runOnUiThread {
+                            listening = false
+                            stopSpeechOnly()
+                            listenButton.text = "НАЧАТЬ СЛУШАТЬ"
+                            setStatus("ОШИБКА ЧТЕНИЯ МИКРОФОНА: $count")
+                        }
+                        break
+                    }
+                    continue
+                }
+                utterance.append(buffer, count)
+                val endpoint = activeRecognizer.acceptWaveForm(buffer, count)
+                if (endpoint) {
+                    val result = activeRecognizer.result
+                    val text = runCatching { JSONObject(result).optString("text") }.getOrDefault("")
+                    if (text.isNotBlank() && !resultQueued && !handlingResult) {
+                        writeLastCommandWav(utterance.snapshot())
+                        resultQueued = true
+                        runOnUiThread {
+                            resultQueued = false
+                            handleHypothesis(result)
+                        }
+                    }
+                    utterance.clear()
+                } else {
+                    val partial = activeRecognizer.partialResult
+                    val text = runCatching { JSONObject(partial).optString("partial") }.getOrDefault("")
+                    if (text.isNotBlank()) runOnUiThread {
+                        if (listening && !handlingResult) transcriptView.text = "СЛЫШУ: $text"
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (captureRunning) {
+                captureRunning = false
+                runOnUiThread {
+                    listening = false
+                    stopSpeechOnly()
+                    setStatus("ОШИБКА VOSK/МИКРОФОНА: ${e.message}")
+                    listenButton.text = "НАЧАТЬ СЛУШАТЬ"
+                }
+            }
+        }
             }
 
-            dashboard.updateStatus(
-                "Ошибка запуска:\n${e.message}"
-            )
-            dashboard.setListening(false)
+    private fun stopSpeechOnly() {
+        captureRunning = false
+        resultQueued = false
+        val recorder = audioRecord
+        try { if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() } catch (_: Exception) {}
+        try { captureThread?.join(700) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        captureThread = null
+        try { recorder?.release() } catch (_: Exception) {}
+        audioRecord = null
+        try { recognizer?.close() } catch (_: Exception) {}
+        recognizer = null
+    }
+
+    private fun writeLastCommandWav(pcm: ByteArray) {
+        if (pcm.isEmpty()) return
+        runCatching {
+            lastCommandAudioFile.parentFile?.mkdirs()
+            val temp = File(lastCommandAudioFile.parentFile, "last_command.wav.tmp")
+            BufferedOutputStream(FileOutputStream(temp)).use { out ->
+                out.write(wavHeader(pcm.size))
+                out.write(pcm)
+            }
+            try {
+                Files.move(temp.toPath(), lastCommandAudioFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), lastCommandAudioFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }.onFailure { error -> runOnUiThread { setStatus("КОМАНДА РАСПОЗНАНА, НО АУДИО НЕ СОХРАНЕНО: ${error.message}") } }
+    }
+
+    private fun wavHeader(dataLength: Int): ByteArray {
+        val sampleRate = 16000
+        val channels = 1
+        val bits = 16
+        val byteRate = sampleRate * channels * bits / 8
+        val header = ByteArray(44)
+        fun putInt(offset: Int, value: Int) { for (i in 0..3) header[offset + i] = (value ushr (8 * i)).toByte() }
+        fun putShort(offset: Int, value: Int) { header[offset] = value.toByte(); header[offset + 1] = (value ushr 8).toByte() }
+        "RIFF".toByteArray(Charsets.US_ASCII).copyInto(header, 0)
+        putInt(4, 36 + dataLength)
+        "WAVEfmt ".toByteArray(Charsets.US_ASCII).copyInto(header, 8)
+        putInt(16, 16); putShort(20, 1); putShort(22, channels)
+        putInt(24, sampleRate); putInt(28, byteRate); putShort(32, channels * bits / 8); putShort(34, bits)
+        "data".toByteArray(Charsets.US_ASCII).copyInto(header, 36)
+        putInt(40, dataLength)
+        return header
+    }
+
+    private fun playLastCommandAudio() {
+        if (!lastCommandAudioFile.isFile || lastCommandAudioFile.length() <= 44L) {
+            Toast.makeText(this, "Аудиозаписи последней команды пока нет", Toast.LENGTH_SHORT).show()
+            return
         }
+        val resume = listening
+        listening = false
+        stopSpeechOnly()
+        try { lastAudioPlayer?.release() } catch (_: Exception) {}
+        lastAudioPlayer = MediaPlayer().apply {
+            setDataSource(lastCommandAudioFile.absolutePath)
+            setOnCompletionListener {
+                it.release(); lastAudioPlayer = null
+                if (resume && model != null) { listening = true; startRecognition() }
+            }
+            setOnErrorListener { player, _, _ ->
+                player.release(); lastAudioPlayer = null
+                setStatus("НЕ УДАЛОСЬ ВОСПРОИЗВЕСТИ ПОСЛЕДНЮЮ ЗАПИСЬ")
+                if (resume && model != null) { listening = true; startRecognition() }
+                true
+            }
+            prepare(); start()
+        }
+        setStatus("ВОСПРОИЗВЕДЕНИЕ АУДИО ПОСЛЕДНЕЙ КОМАНДЫ")
     }
 
     private fun stopRecognition() {
-        resumeAfterSpeech = false
-        handlingResult = false
-
-        try {
-            tts?.stop()
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка остановки TTS", e)
-        }
-
-        isSpeaking = false
-        releaseRecognizer()
-
-        dashboard.updateStatus("Распознавание остановлено")
-        dashboard.setListening(false)
+        listening = false; handlingResult = false
+        stopSpeechOnly()
+        listenButton.text = "НАЧАТЬ СЛУШАТЬ"
+        setStatus("РАСПОЗНАВАНИЕ ОСТАНОВЛЕНО")
     }
 
-    // РЕЗУЛЬТАТЫ VOSK
-
-    private fun extractText(json: String, key: String): String {
-        return try {
-            JSONObject(json).optString(key, "")
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка JSON Vosk", e)
-            ""
-        }
+    override fun onPartialResult(hypothesis: String?) {
+        if (hypothesis.isNullOrBlank()) return
+        val phrase = try { JSONObject(hypothesis).optString("partial") } catch (_: Exception) { "" }
+        if (phrase.isNotBlank()) runOnUiThread { transcriptView.text = "СЛЫШУ: $phrase" }
     }
-
-    override fun onPartialResult(hypothesis: String) {
-        val text = extractText(hypothesis, "partial")
-
-        if (text.isNotBlank()) {
-            handler.post {
-                if (!isFinishing && !isDestroyed) {
-                    resultText.text = text
-                }
-            }
+    override fun onResult(hypothesis: String?) = handleHypothesis(hypothesis)
+    override fun onFinalResult(hypothesis: String?) = handleHypothesis(hypothesis)
+    private fun handleHypothesis(hypothesis: String?) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { handleHypothesis(hypothesis) }
+            return
         }
+        if (hypothesis.isNullOrBlank() || handlingResult) return
+        val phrase = try { JSONObject(hypothesis).optString("text") } catch (_: Exception) { "" }
+        if (phrase.isBlank()) return
+        handlingResult = true
+        lastRecognizedText = phrase
+        getSharedPreferences("matilda_voice_settings", MODE_PRIVATE).edit().putString("last_recognized_text", phrase).apply()
+        runOnUiThread { transcriptView.text = "РАСПОЗНАНО: $phrase" }
+        processCommand(phrase)
     }
-
-    override fun onResult(hypothesis: String) {
-        val text = extractText(hypothesis, "text")
-
-        if (text.isBlank()) return
-
-        handler.post {
-            if (
-                isFinishing ||
-                isDestroyed ||
-                isSpeaking ||
-                handlingResult ||
-                aiRequestInProgress
-            ) {
-                return@post
-            }
-
-            handlingResult = true
-            resultText.text = text
-
-            Log.d(TAG, "Распознано: $text")
-
-            respondToSpeech(text)
-        }
+    override fun onError(exception: Exception?) {
+        setStatus("ОШИБКА РАСПОЗНАВАНИЯ: ${exception?.message ?: "неизвестно"}")
+        listening = false; runOnUiThread { listenButton.text = "НАЧАТЬ СЛУШАТЬ" }
     }
-
-    override fun onFinalResult(hypothesis: String) {
-        val text = extractText(hypothesis, "text")
-
-        if (text.isNotBlank()) {
-            handler.post {
-                if (
-                    !isFinishing &&
-                    !isDestroyed &&
-                    !handlingResult
-                ) {
-                    resultText.text = text
-                }
-            }
-        }
-    }
-
-    override fun onError(exception: Exception) {
-        handler.post {
-            Log.e(TAG, "Ошибка распознавания Vosk", exception)
-
-            resumeAfterSpeech = false
-            handlingResult = false
-
-            releaseRecognizer()
-
-            dashboard.updateStatus(
-                "Ошибка распознавания:\n${exception.message}"
-            )
-
-            dashboard.setListening(false)
-        }
-    }
-
     override fun onTimeout() {
-        handler.post {
-            if (!isFinishing && !isDestroyed) {
-                dashboard.updateStatus("Ожидание речи завершено")
-                dashboard.setListening(false)
+        listening = false; runOnUiThread { listenButton.text = "НАЧАТЬ СЛУШАТЬ"; setStatus("ПАУЗА РАСПОЗНАВАНИЯ") }
+    }
+
+    private fun processCommand(phrase: String) {
+        if (handleContactVoiceCommand(phrase)) return
+        val quickLaunch = appCells.findByVoiceAlias(phrase)
+        if (quickLaunch != null) {
+            when (val launch = appCells.launch(quickLaunch.number)) {
+                is AppCellManager.LaunchResult.Started -> { setResult("Быстрый запуск: ${quickLaunch.label} • ячейка ${quickLaunch.number}"); speak("Открываю ${quickLaunch.label}") }
+                is AppCellManager.LaunchResult.NotConfigured -> { setResult("Ячейка ${quickLaunch.number} не настроена"); speak("Ячейка не настроена") }
+                is AppCellManager.LaunchResult.Unavailable -> { setResult("Приложение недоступно: ${launch.packageName}"); speak("Приложение недоступно") }
+                is AppCellManager.LaunchResult.Failed -> { setResult("Ошибка запуска: ${launch.reason}"); speak("Не удалось запустить приложение") }
+            }
+            return
+        }
+        when (val resolution = voisk.resolve(phrase)) {
+            is VoiskCommandEngine.Resolution.Found -> {
+                val m = resolution.match
+                val appCell = m.actionCodes.singleOrNull()?.let { code -> if (code in 1001..1005) code - 1000 else null }
+                if (appCell != null) {
+                    when (val launch = appCells.launch(appCell)) {
+                        is AppCellManager.LaunchResult.Started -> { setResult("${m.action}: ${launch.label} запущено"); speak("Открываю ${launch.label}") }
+                        is AppCellManager.LaunchResult.NotConfigured -> { setResult("Ячейка $appCell не настроена. Выбери приложение на панели."); speak("Сначала настрой ячейку приложения $appCell") }
+                        is AppCellManager.LaunchResult.Unavailable -> { setResult("Приложение ячейки $appCell недоступно: ${launch.packageName}"); speak("Приложение недоступно") }
+                        is AppCellManager.LaunchResult.Failed -> { setResult("Ошибка запуска: ${launch.reason}"); speak("Не удалось запустить приложение") }
+                    }
+                    return
+                }
+                val command = VehicleCommand(m.phrase, m.normalized, m.category, m.code, m.action, m.actionCodes)
+                val result = controller.execute(command)
+                when (result.status) {
+                    VehicleCommandStatus.SENT -> { setResult("${m.action}\n${result.description}"); speak("Команда передана") }
+                    VehicleCommandStatus.UNSUPPORTED -> { setResult("${m.action}\n${result.description}"); speak("Эта команда пока не подключена") }
+                    else -> { setResult("Ошибка: ${result.description}"); speak("Не удалось передать команду") }
+                }
+            }
+            is VoiskCommandEngine.Resolution.Ambiguous -> {
+                setResult("НУЖНО УТОЧНЕНИЕ:\n" + resolution.candidates.joinToString("\n") { it.action })
+                speak("Уточни, пожалуйста, какую функцию выполнить")
+            }
+            VoiskCommandEngine.Resolution.NotFound -> {
+                val normalized = VoiskCommandEngine.normalize(phrase)
+                val splitWords = listOf("сплит", "разделенный экран", "раздельный экран", "разделенный", "раздельный")
+                if (splitWords.any { normalized.contains(it) }) {
+                    val configured = appCells.snapshot()
+                    val matches = configured.filter { cell ->
+                        val label = VoiskCommandEngine.normalize(cell.label)
+                        label.isNotBlank() && normalized.contains(label)
+                    }
+                    val result = when {
+                        matches.size >= 2 -> splitScreen.launch(matches[0].number, matches[1].number)
+                        else -> splitScreen.launchDefault()
+                    }
+                    when (result) {
+                        is SplitScreenController.Result.Sent -> { setResult("Split-запрос передан: ${result.left} слева + ${result.right} справа"); speak("Открываю разделённый экран") }
+                        is SplitScreenController.Result.NotConfigured -> { setResult("Не настроены приложения Split. Укажи левую и правую ячейки в настройках Split-экрана."); speak("Сначала настрой приложения для разделённого экрана") }
+                        is SplitScreenController.Result.Unavailable -> setResult("Приложение недоступно: ${result.packageName}")
+                        is SplitScreenController.Result.Failed -> setResult("Ошибка Split: ${result.message}")
+                    }
+                    return
+                }
+                val preset = presetStore.all().firstOrNull { item ->
+                    item.phrase.split(',').map { it.trim() }.filter { it.isNotBlank() }
+                        .any { VoiskCommandEngine.normalize(it) == normalized }
+                }
+                if (preset != null) executePreset(preset) else {
+                    setResult("Команда не найдена: $phrase")
+                    speak("Команда не найдена")
+                }
             }
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(
-            requestCode,
-            permissions,
-            grantResults
-        )
-
-        if (requestCode == MICROPHONE_REQUEST_CODE) {
-            if (
-                grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                updateMicrophoneStatus()
-
-                // Разрешение получено — продолжаем запуск,
-                // который пользователь уже запросил нажатием кнопки.
-                startRecognition()
-            } else {
-                dashboard.updateStatus(
-                    "Доступ к микрофону запрещён"
-                )
-            }
+    private fun handleContactVoiceCommand(phrase: String): Boolean {
+        val normalized = VoiskCommandEngine.normalize(phrase)
+        val prefixes = listOf("позвони", "позвонить", "набери", "вызови", "найди контакт", "покажи контакты")
+        val prefix = prefixes.firstOrNull { normalized == it || normalized.startsWith("$it ") } ?: return false
+        if (!contacts.hasPermission()) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            setResult("Для работы с телефонной книгой нужно разрешение на чтение контактов.")
+            speak("Разреши доступ к контактам")
+            return true
         }
+        val query = normalized.removePrefix(prefix).trim()
+        if (prefix == "покажи контакты" || prefix == "найди контакт" && query.isBlank() || query.isBlank()) {
+            showContacts()
+            return true
+        }
+        when (val found = contacts.find(query)) {
+            is VoiskContacts.Lookup.One -> confirmDial(found.contact)
+            is VoiskContacts.Lookup.Several -> chooseContact(found.contacts, true)
+            VoiskContacts.Lookup.None -> { setResult("Контакт не найден: $query"); speak("Контакт не найден") }
+        }
+        return true
     }
 
-    override fun onDestroy() {
-        resumeAfterSpeech = false
+    private fun syncContacts() {
+        if (!contacts.hasPermission()) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            setResult("Разреши доступ к контактам для синхронизации телефонной книги.")
+            return
+        }
+        val requested = runCatching { contacts.requestBluetoothPhonebookRefresh() }.getOrDefault(false)
+        val count = runCatching { contacts.readContacts().size }.getOrDefault(0)
+        setResult(if (requested) {
+            "Запрос обновления телефонной книги отправлен сервису Bluetooth ECARX. Сейчас доступно контактов: $count. После загрузки книги нажми синхронизацию ещё раз для обновления списка."
+        } else {
+            "Сервис com.ecarx.btphone не найден. Прочитана системная телефонная книга Android: $count контактов."
+        })
+    }
+        private fun showContacts() {
+        if (!contacts.hasPermission()) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            setResult("Разреши доступ к контактам, чтобы открыть телефонную книгу.")
+            return
+        }
+        val list = runCatching { contacts.readContacts() }.getOrElse {
+            setResult("Не удалось прочитать контакты: ${it.message}"); return
+        }
+        val labels = list.map { c -> "${c.name} • ${c.phone}${if (c.tag.isNotBlank()) "  [${c.tag}]" else ""}" }.toMutableList()
+        labels += "＋ Очистить все короткие теги"
+        AlertDialog.Builder(this).setTitle("ТЕЛЕФОННАЯ КНИГА • ${list.size}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == list.size) {
+                    AlertDialog.Builder(this).setMessage("Удалить короткие теги Матильды? Контакты в телефоне не удаляются.")
+                        .setPositiveButton("Очистить теги") { _, _ -> contacts.clearTags(); setResult("Короткие теги очищены. Контакты телефона сохранены."); showContacts() }
+                        .setNegativeButton("Отмена", null).show()
+                } else showContactActions(list[which])
+            }.setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun showContactActions(contact: VoiskContacts.Contact) {
+        AlertDialog.Builder(this).setTitle(contact.name)
+            .setMessage("${contact.phone}\nТип: ${contact.phoneType}\nКороткий тег: ${contact.tag.ifBlank { "не задан" }}")
+            .setPositiveButton("Позвонить") { _, _ -> confirmDial(contact) }
+            .setNeutralButton("Изменить тег") { _, _ -> editContactTag(contact) }
+            .setNegativeButton("Назад") { _, _ -> showContacts() }.show()
+    }
+
+    private fun editContactTag(contact: VoiskContacts.Contact) {
+        val edit = android.widget.EditText(this).apply { hint = "Например: папа, работа, дом"; setText(contact.tag); filters = arrayOf(android.text.InputFilter.LengthFilter(24)) }
+        AlertDialog.Builder(this).setTitle("Короткий тег контакта")
+            .setMessage("Тег можно использовать в голосовой команде «Позвони …».")
+            .setView(edit)
+            .setPositiveButton("Сохранить") { _, _ ->
+                runCatching { contacts.saveTag(contact.phone, edit.text.toString()) }
+                    .onSuccess { setResult("Тег контакта сохранён"); showContacts() }
+                    .onFailure { setResult("Не удалось сохранить тег: ${it.message}") }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun chooseContact(items: List<VoiskContacts.Contact>, dial: Boolean) {
+        val labels = items.map { "${it.name} • ${it.phone}${if (it.tag.isNotBlank()) " [${it.tag}]" else ""}" }
+        AlertDialog.Builder(this).setTitle("Найдено несколько контактов")
+            .setItems(labels.toTypedArray()) { _, which -> if (dial) confirmDial(items[which]) else showContactActions(items[which]) }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun confirmDial(contact: VoiskContacts.Contact) {
+        AlertDialog.Builder(this).setTitle("Позвонить контакту?")
+            .setMessage("${contact.name}\n${contact.phone}\n\nМатильда откроет системный экран набора номера.")
+            .setPositiveButton("Открыть набор") { _, _ ->
+                runCatching { contacts.dial(contact) }
+                    .onSuccess { setResult("Открыт набор номера: ${contact.name}") }
+                    .onFailure { setResult("Не удалось открыть набор номера: ${it.message}") }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun speak(message: String) {
+        if (!ttsReady) { setResult(message); resumeListeningAfterReply(); return }
+        stopSpeechOnly()
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) { runOnUiThread { resumeListeningAfterReply() } }
+            @Deprecated("Deprecated in Android") override fun onError(id: String?) { runOnUiThread { resumeListeningAfterReply() } }
+        })
+        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "matilda_${System.currentTimeMillis()}")
+    }
+    private fun resumeListeningAfterReply() {
         handlingResult = false
+        if (listening) startRecognition()
+    }
 
-        releaseRecognizer()
-
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка завершения TTS", e)
+    private fun testCommand() {
+        when (val r = voisk.resolve("открой все окна на двадцать пять процентов")) {
+            is VoiskCommandEngine.Resolution.Found -> setResult("ТЕСТ VOISK: НАЙДЕНО ${r.match.code} • ${r.match.action}")
+            is VoiskCommandEngine.Resolution.Ambiguous -> setResult("ТЕСТ VOISK: ТРЕБУЕТСЯ УТОЧНЕНИЕ")
+            VoiskCommandEngine.Resolution.NotFound -> setResult("ТЕСТ VOISK: ФРАЗА НЕ НАЙДЕНА")
         }
-
-        tts = null
-        ttsReady = false
-
-        try {
-            model?.close()
+    }
+    private fun showAppCellPicker(cell: Int) {
+        val apps = try {
+            packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                .mapNotNull { info ->
+                    val launch = packageManager.getLaunchIntentForPackage(info.packageName) ?: return@mapNotNull null
+                    val label = info.loadLabel(packageManager).toString()
+                    if (label.isBlank()) null else Triple(label, info.packageName, launch)
+                }
+                .sortedBy { it.first.lowercase(Locale.ROOT) }
         } catch (e: Exception) {
-            Log.e(TAG, "Ошибка закрытия модели", e)
+            setResult("Не удалось получить список приложений: ${e.message}")
+            return
         }
+        if (apps.isEmpty()) { setResult("На устройстве не найдено приложений для запуска"); return }
+        val labels = apps.map { "${it.first}  •  ${it.second}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Выбери приложение для ячейки $cell")
+            .setItems(labels) { _, which ->
+                val selected = apps[which]
+                appCells.configure(cell, selected.second, selected.first)
+                showAppAliasEditor(cell, selected.first)
+            }
+            .setNeutralButton("Очистить ячейку") { _, _ ->
+                appCells.clear(cell)
+                setResult("Ячейка $cell очищена")
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
 
-        model = null
+    private fun showAppAliasEditor(cell: Int, label: String) {
+        val current = appCells.aliases(cell).joinToString(", ")
+        val input = android.widget.EditText(this).apply {
+            setText(current)
+            hint = "Например: музыка, музык, музло"
+            setSingleLine(false)
+            minLines = 2
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 12, 32, 0)
+            addView(text("Укажи слова и короткие фрагменты фраз, через запятую. Они будут запускать это приложение.", 13f, Color.LTGRAY, Gravity.START))
+            addView(input)
+        }
+        AlertDialog.Builder(this).setTitle("Голосовые псевдонимы • $label")
+            .setView(panel)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val aliases = input.text.toString().split(',', ';', '\n').map { it.trim() }.filter { it.isNotBlank() }
+                runCatching { appCells.setAliases(cell, aliases) }
+                    .onSuccess { setResult("Ячейка $cell настроена: $label\nПсевдонимы: ${appCells.aliases(cell).joinToString(", ")}") }
+                    .onFailure { setResult("Не удалось сохранить псевдонимы: ${it.message}") }
+            }
+            .setNegativeButton("Оставить как есть") { _, _ -> setResult("Ячейка $cell настроена: $label • псевдонимы: ${appCells.aliases(cell).joinToString(", ")}") }
+            .show()
+    }
+        private fun showVoiceSettings() {
+        val start = android.widget.SeekBar(this).apply { max = 8; progress = ((voiceSettings.startWaitSeconds - 1.0f) / 0.5f).toInt() }
+        val silence = android.widget.SeekBar(this).apply { max = 5; progress = ((voiceSettings.silenceStopSeconds - 0.5f) / 0.5f).toInt() }
+        val startLabel = text("Ожидание начала речи: ${voiceSettings.startWaitSeconds} с", 15f, Color.WHITE, Gravity.START)
+        val silenceLabel = text("Остановка после тишины: ${voiceSettings.silenceStopSeconds} с", 15f, Color.WHITE, Gravity.START)
+        start.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) { startLabel.text = "Ожидание начала речи: ${1.0f + progress * 0.5f} с" }
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+        })
+        silence.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) { silenceLabel.text = "Остановка после тишины: ${0.5f + progress * 0.5f} с" }
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+        })
+        val last = getSharedPreferences("matilda_voice_settings", MODE_PRIVATE).getString("last_recognized_text", lastRecognizedText).orEmpty()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0)
+            addView(startLabel); addView(start); addView(silenceLabel); addView(silence)
+            addView(text("Последняя распознанная команда: ${last.ifBlank { "пока нет" }}", 14f, Color.LTGRAY, Gravity.START))
+            addView(text("Аудио: ${if (lastCommandAudioFile.isFile) "сохранено локально (${lastCommandAudioFile.length()} байт)" else "ещё нет записи"}", 13f, Color.LTGRAY, Gravity.START))
+            addView(button("ПОВТОРИТЬ АУДИО ПОСЛЕДНЕЙ КОМАНДЫ") { playLastCommandAudio() })
+        }
+        AlertDialog.Builder(this).setTitle("НАСТРОЙКИ РАСПОЗНАВАНИЯ VOISK").setView(panel)
+            .setPositiveButton("Сохранить") { _, _ ->
+                voiceSettings.startWaitSeconds = 1.0f + start.progress * 0.5f
+                voiceSettings.silenceStopSeconds = 0.5f + silence.progress * 0.5f
+                setResult("Настройки речи сохранены. Они применятся при следующем запуске распознавания.")
+            }
+            .setNeutralButton("Повторить текст") { _, _ -> if (last.isNotBlank()) speak(last) else setResult("Ещё нет распознанной команды для повтора") }
+            .setNegativeButton("Закрыть", null).show()
+    }
 
-        executor.shutdownNow()
-        aiExecutor.shutdownNow()
+    private fun showSynonymEditor() {
+        fun readAliases(): MutableList<JSONObject> {
+            val raw = synonymPrefs.getString("aliases", "[]") ?: "[]"
+            val array = JSONArray(raw)
+            return MutableList(array.length()) { i -> array.getJSONObject(i) }
+        }
+        fun render() {
+            val aliases = readAliases()
+            val labels = aliases.mapIndexed { i, item ->
+                val key = item.optInt("key")
+                val keyName = when (key) { 1 -> "key1"; 2 -> "key2"; 3 -> "key3"; else -> "key?" }
+                "${i + 1}. ${item.optString("phrase")}  •  $keyName=${item.optInt("value")}"
+            }.toMutableList()
+            labels += "＋ Добавить синоним"
+            AlertDialog.Builder(this).setTitle("ПОЛЬЗОВАТЕЛЬСКИЕ СИНОНИМЫ VOISK")
+                .setItems(labels.toTypedArray()) { _, which ->
+                    if (which == aliases.size) editSynonym(null, ::render)
+                    else {
+                        val selected = aliases[which]
+                        AlertDialog.Builder(this).setTitle(selected.optString("phrase"))
+                            .setMessage("key${selected.optInt("key")} = ${selected.optInt("value")}")
+                            .setPositiveButton("Изменить") { _, _ -> editSynonym(selected, ::render) }
+                            .setNegativeButton("Удалить") { _, _ ->
+                                aliases.removeAt(which)
+                                saveUserSynonyms(aliases)
+                                render()
+                            }.setNeutralButton("Закрыть", null).show()
+                    }
+                }.setPositiveButton("Закрыть", null).show()
+        }
+        render()
+    }
 
+    private fun editSynonym(existing: JSONObject?, refresh: () -> Unit) {
+        val phrase = android.widget.EditText(this).apply {
+            hint = "Фраза или словоформа"
+            setText(existing?.optString("phrase").orEmpty())
+        }
+        val value = android.widget.EditText(this).apply {
+            hint = "Числовое значение, например 38"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(existing?.optInt("value")?.takeIf { it >= 0 }?.toString().orEmpty())
+        }
+        val key = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("key1 — действие", "key2 — параметр", "key3 — уровень"))
+            setSelection((existing?.optInt("key", 1) ?: 1).minus(1).coerceIn(0, 2))
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 12, 28, 0)
+            addView(text("Синоним связывает распознанную фразу с числовым значением оригинального парсера VOISK. Не добавляй команды, если не знаешь соответствующий ключ и значение.", 13f, Color.LTGRAY, Gravity.START))
+            addView(key); addView(phrase); addView(value)
+        }
+        AlertDialog.Builder(this).setTitle(if (existing == null) "НОВЫЙ СИНОНИМ" else "ИЗМЕНИТЬ СИНОНИМ")
+            .setView(panel)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val normalized = VoiskCommandEngine.normalize(phrase.text.toString())
+                val number = value.text.toString().toIntOrNull()
+                val keyNumber = key.selectedItemPosition + 1
+                if (normalized.isBlank() || number == null || number !in 0..9999) {
+                    Toast.makeText(this, "Укажи фразу и числовое значение от 0 до 9999", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val aliases = readUserSynonyms()
+                val filtered = aliases.filterNot { existing != null &&
+                    it.optInt("key") == existing.optInt("key") &&
+                    VoiskCommandEngine.normalize(it.optString("phrase")) == VoiskCommandEngine.normalize(existing.optString("phrase")) }
+                val duplicate = filtered.firstOrNull { it.optInt("key") == keyNumber &&
+                    VoiskCommandEngine.normalize(it.optString("phrase")) == normalized }
+                if (duplicate != null) {
+                    Toast.makeText(this, "Такая фраза уже назначена этому ключу", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val builtInValues = synonymIndex.builtInValuesFor(keyNumber, normalized)
+                if (builtInValues.isNotEmpty() && builtInValues != setOf(number)) {
+                    val valuesText = builtInValues.sorted().joinToString(" / ")
+                    Toast.makeText(this, "Конфликт с системным синонимом VOISK: $valuesText. Системную фразу нельзя переопределить.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                filtered += JSONObject().put("key", keyNumber).put("value", number).put("phrase", normalized)
+                if (filtered.size > 5000) {
+                    Toast.makeText(this, "Достигнут лимит синонимов", Toast.LENGTH_LONG).show(); return@setPositiveButton
+                }
+                saveUserSynonyms(filtered)
+                refresh()
+            }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun readUserSynonyms(): MutableList<JSONObject> {
+        val array = JSONArray(synonymPrefs.getString("aliases", "[]") ?: "[]")
+        return MutableList(array.length()) { i -> array.getJSONObject(i) }
+    }
+
+    private fun saveUserSynonyms(items: List<JSONObject>) {
+        val array = JSONArray()
+        items.forEach(array::put)
+        if (!synonymPrefs.edit().putString("aliases", array.toString()).commit()) {
+            Toast.makeText(this, "Не удалось сохранить синонимы", Toast.LENGTH_LONG).show()
+            return
+        }
+        synonymIndex = VoiskSynonymIndex(this)
+        voisk = VoiskCommandEngine(this)
+        setResult("Синонимы сохранены. Голосовой индекс обновлён без перезапуска.")
+    }
+
+    private fun showDiagnostics() {
+        val endpoint = "Задержка начала речи: ${voiceSettings.startWaitSeconds} с; остановка по тишине: ${voiceSettings.silenceStopSeconds} с"
+        val synonymInfo = "Синонимы VOISK: ${synonymIndex.total} (key1: ${synonymIndex.countForKey(1)}, key2: ${synonymIndex.countForKey(2)}, key3: ${synonymIndex.countForKey(3)})"
+        val presetInfo = "Сохранённых сценариев: ${presetStore.all().size}"
+        val splitPair = splitScreen.defaultCells()?.let { "Split по умолчанию: ${appCells.label(it.first)} слева + ${appCells.label(it.second)} справа" } ?: "Split по умолчанию не настроен"
+        val configured = appCells.snapshot().map { cell -> "Ячейка ${cell.number}: ${cell.label} • команды: ${cell.aliases.joinToString(", ").ifBlank { "не заданы" }}" }
+            .ifEmpty { listOf("Ячейки приложений не настроены") }.joinToString("\n")
+        setResult("${voisk.diagnosticInfo()}\n$endpoint\nПоследняя команда: ${lastRecognizedText.ifBlank { "нет" }}\nVosk: ${if (model != null) "загружен" else "нет модели"}\nTTS: ${if (ttsReady) "готов" else "не готов"}\nLunaris: адаптер активен; проверка физического исполнения недоступна.\n$synonymInfo\n$presetInfo\n$splitPair\n$configured")
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_AUDIO && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) setStatus("ДОСТУП К МИКРОФОНУ РАЗРЕШЁН")
+        else if (requestCode == REQ_AUDIO) setStatus("НЕТ ДОСТУПА К МИКРОФОНУ")
+        else if (requestCode == REQ_CONTACTS && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) { setStatus("ДОСТУП К КОНТАКТАМ РАЗРЕШЁН"); showContacts() }
+        else if (requestCode == REQ_CONTACTS) setStatus("НЕТ ДОСТУПА К КОНТАКТАМ")
+    }
+    override fun onDestroy() {
+        activePresetRunId++
+        activePresetHandler?.removeCallbacksAndMessages(null)
+        activePresetHandler = null
+        if (::controller.isInitialized) controller.cancelPending()
+        listening = false; stopSpeechOnly()
+        try { model?.close() } catch (_: Exception) {}
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        try { lastAudioPlayer?.release() } catch (_: Exception) {}
+        lastAudioPlayer = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQ_AUDIO = 701
+        private const val REQ_MODEL = 702
+        private const val REQ_SETTINGS_EXPORT = 703
+        private const val REQ_SETTINGS_IMPORT = 704
+        private const val REQ_CONTACTS = 705
+        private const val MAX_MODEL_BYTES = 500L * 1024L * 1024L
+        private const val MAX_UTTERANCE_BYTES = 640_000 // 20 seconds of mono 16 kHz PCM16
     }
 }
