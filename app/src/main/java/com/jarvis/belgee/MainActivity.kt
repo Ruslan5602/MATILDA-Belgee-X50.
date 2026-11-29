@@ -1177,61 +1177,107 @@ class MainActivity : Activity(), RecognitionListener {
         render()
     }
 
-    private fun editSynonym(existing: JSONObject?, refresh: () -> Unit) {
-        val phrase = android.widget.EditText(this).apply {
-            hint = "Фраза или словоформа"
-            setText(existing?.optString("phrase").orEmpty())
-        }
-        val value = android.widget.EditText(this).apply {
-            hint = "Числовое значение, например 38"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(existing?.optInt("value")?.takeIf { it >= 0 }?.toString().orEmpty())
-        }
-        val key = android.widget.Spinner(this).apply {
-            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("key1 — действие", "key2 — параметр", "key3 — уровень"))
-            setSelection((existing?.optInt("key", 1) ?: 1).minus(1).coerceIn(0, 2))
-        }
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 12, 28, 0)
-            addView(text("Синоним связывает распознанную фразу с числовым значением оригинального парсера VOISK. Не добавляй команды, если не знаешь соответствующий ключ и значение.", 13f, Color.LTGRAY, Gravity.START))
-            addView(key); addView(phrase); addView(value)
-        }
-        AlertDialog.Builder(this).setTitle(if (existing == null) "НОВЫЙ СИНОНИМ" else "ИЗМЕНИТЬ СИНОНИМ")
-            .setView(panel)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val normalized = VoiskCommandEngine.normalize(phrase.text.toString())
-                val number = value.text.toString().toIntOrNull()
-                val keyNumber = key.selectedItemPosition + 1
-                if (normalized.isBlank() || number == null || number !in 0..9999) {
-                    Toast.makeText(this, "Укажи фразу и числовое значение от 0 до 9999", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                aliases = readUserSynonyms()
-                    val filtered = aliases.filterNot { existing != null &&
-                    it.optInt("key") == existing.optInt("key") &&
-                    VoiskCommandEngine.normalize(it.optString("phrase")) == VoiskCommandEngine.normalize(existing.optString("phrase")) }.toMutableList()
-                    VoiskCommandEngine.normalize(it.optString("phrase")) == normalized }
-                if (duplicate != null) {
-                    Toast.makeText(this, "Такая фраза уже назначена этому ключу", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                val builtInValues = synonymIndex.builtInValuesFor(keyNumber, normalized)
-                if (builtInValues.isNotEmpty() && builtInValues != setOf(number)) {
-                    val valuesText = builtInValues.sorted().joinToString(" / ")
-                    Toast.makeText(this, "Конфликт с системным синонимом VOISK: $valuesText. Системную фразу нельзя переопределить.", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                filtered += JSONObject().put("key", keyNumber).put("value", number).put("phrase", normalized)
-                if (filtered.size > 5000) {
-                    Toast.makeText(this, "Достигнут лимит синонимов", Toast.LENGTH_LONG).show(); return@setPositiveButton
-                }
-                saveUserSynonyms(filtered)
-                refresh()
-            }
-            .setNegativeButton("Отмена", null).show()
+ 
+private fun editSynonym(existing: JSONObject?, refresh: () -> Unit) {
+    val phrase = android.widget.EditText(this).apply {
+        hint = "Фраза или словоформа"
+        setText(existing?.optString("phrase").orEmpty())
     }
+
+    val value = android.widget.EditText(this).apply {
+        hint = "Числовое значение, например 38"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(existing?.optInt("value")?.takeIf { it >= 0 }?.toString().orEmpty())
+    }
+
+    val key = android.widget.Spinner(this).apply {
+        adapter = android.widget.ArrayAdapter(
+            this@MainActivity,
+            android.R.layout.simple_spinner_dropdown_item,
+            listOf("key1 — действие", "key2 — параметр", "key3 — уровень")
+        )
+        setSelection((existing?.optInt("key", 1) ?: 1).minus(1).coerceIn(0, 2))
+    }
+
+    val panel = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(28, 12, 28, 0)
+        addView(text(
+            "Синоним связывает распознанную фразу с числовым значением оригинального парсера VOISK. Не добавляй команды, если не знаешь соответствующий ключ и значение.",
+            13f, Color.LTGRAY, Gravity.START
+        ))
+        addView(key)
+        addView(phrase)
+        addView(value)
+    }
+
+    AlertDialog.Builder(this)
+        .setTitle(if (existing == null) "НОВЫЙ СИНОНИМ" else "ИЗМЕНИТЬ СИНОНИМ")
+        .setView(panel)
+        .setPositiveButton("Сохранить") { _, _ ->
+            val normalized = VoiskCommandEngine.normalize(phrase.text.toString())
+            val number = value.text.toString().toIntOrNull()
+            val keyNumber = key.selectedItemPosition + 1
+
+            if (normalized.isBlank() || number == null || number !in 0..9999) {
+                Toast.makeText(
+                    this,
+                    "Укажи фразу и числовое значение от 0 до 9999",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setPositiveButton
+            }
+
+            val aliases = readUserSynonyms()
+
+            val filtered = aliases.filterNot { item ->
+                existing != null &&
+                    item.optInt("key") == existing.optInt("key") &&
+                    VoiskCommandEngine.normalize(item.optString("phrase")) ==
+                    VoiskCommandEngine.normalize(existing.optString("phrase"))
+            }.toMutableList()
+
+            val duplicate = filtered.firstOrNull { item ->
+                item.optInt("key") == keyNumber &&
+                    VoiskCommandEngine.normalize(item.optString("phrase")) == normalized
+            }
+
+            if (duplicate != null) {
+                Toast.makeText(
+                    this,
+                    "Такая фраза уже назначена этому ключу",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setPositiveButton
+            }
+
+            val builtInValues = synonymIndex.builtInValuesFor(keyNumber, normalized)
+            if (builtInValues.isNotEmpty() && builtInValues != setOf(number)) {
+                val valuesText = builtInValues.sorted().joinToString(" / ")
+                Toast.makeText(
+                    this,
+                    "Конфликт с системным синонимом VOISK: $valuesText. Системную фразу нельзя переопределить.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setPositiveButton
+            }
+
+            filtered += JSONObject()
+                .put("key", keyNumber)
+                .put("value", number)
+                .put("phrase", normalized)
+
+            if (filtered.size > 5000) {
+                Toast.makeText(this, "Достигнут лимит синонимов", Toast.LENGTH_LONG).show()
+                return@setPositiveButton
+            }
+
+            saveUserSynonyms(filtered)
+            refresh()
+        }
+        .setNegativeButton("Отмена", null)
+        .show()
+}
 
     private fun readUserSynonyms(): MutableList<JSONObject> {
         val array = JSONArray(synonymPrefs.getString("aliases", "[]") ?: "[]")
