@@ -601,17 +601,16 @@ class MainActivity : Activity(), RecognitionListener {
             return
         }
         if (requestCode == REQ_SETTINGS_IMPORT) {
-            runCatching {
+                   runCatching {
                 val raw = contentResolver.openInputStream(data.data!!)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: error("Не удалось прочитать файл")
                 settingsTransfer.importJson(raw)
                 synonymIndex = VoiskSynonymIndex(this)
                 voisk = VoiskCommandEngine(this)
-    setResult("Настройки импортированы. Голосовой индекс обновлён без перезапуска.")
-                setResult(message + " Голосовой индекс обновлён без перезапуска.")
+            }.onSuccess {
+                setResult("Настройки импортированы. Голосовой индекс обновлён без перезапуска.")
                 Toast.makeText(this, "Импорт завершён", Toast.LENGTH_LONG).show()
-            }.onFailure { setResult("Импорт отменён: ${it.message}") }
-            return
+            }.onFailure { setResult("Импорт отменён: ${it.message}") }     
         }
         if (requestCode != REQ_MODEL) return
         stopRecognition()
@@ -1213,7 +1212,7 @@ class MainActivity : Activity(), RecognitionListener {
                 val filtered = aliases.filterNot { existing != null &&
                     it.optInt("key") == existing.optInt("key") &&
                     VoiskCommandEngine.normalize(it.optString("phrase")) == VoiskCommandEngine.normalize(existing.optString("phrase")) }
-                val duplicate = filtered.firstOrNull { it.optInt("key") == keyNumber &&
+                    VoiskCommandEngine.normalize(it.optString("phrase")) == VoiskCommandEngine.normalize(existing.optString("phrase")) }.toMutableList()
                     VoiskCommandEngine.normalize(it.optString("phrase")) == normalized }
                 if (duplicate != null) {
                     Toast.makeText(this, "Такая фраза уже назначена этому ключу", Toast.LENGTH_LONG).show()
