@@ -1,0 +1,53 @@
+name: Install MATILDA repair ZIP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  install-repair:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check repair archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="MATILDA-2.2-GitHub-repair.zip"
+          if [[ ! -f "$ARCHIVE" ]]; then
+            echo "::error::Не найден $ARCHIVE в корне репозитория. Сначала загрузи ZIP в корень репозитория."
+            exit 1
+          fi
+          unzip -t "$ARCHIVE"
+
+      - name: Extract repair files
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEST="$RUNNER_TEMP/matilda-repair"
+          mkdir -p "$DEST"
+          unzip -q "MATILDA-2.2-GitHub-repair.zip" -d "$DEST"
+          SOURCE="$DEST/MATILDA-2.2-GitHub-repair"
+          test -d "$SOURCE/app"
+          cp -R "$SOURCE/." .
+          rm "MATILDA-2.2-GitHub-repair.zip"
+
+      - name: Commit repaired source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A app README_REPAIR_RU.txt MATILDA-2.2-GitHub-repair.zip
+          if git diff --cached --quiet; then
+            echo "Нет изменений для сохранения."
+            exit 0
+          fi
+          git commit -m "Install MATILDA 2.2 repair source"
+          git push origin HEAD:main
