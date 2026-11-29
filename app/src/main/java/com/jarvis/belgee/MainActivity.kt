@@ -1208,10 +1208,9 @@ class MainActivity : Activity(), RecognitionListener {
                     Toast.makeText(this, "Укажи фразу и числовое значение от 0 до 9999", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                val aliases = readUserSynonyms()
-                val filtered = aliases.filterNot { existing != null &&
+                aliases = readUserSynonyms()
+                    val filtered = aliases.filterNot { existing != null &&
                     it.optInt("key") == existing.optInt("key") &&
-                    VoiskCommandEngine.normalize(it.optString("phrase")) == VoiskCommandEngine.normalize(existing.optString("phrase")) }
                     VoiskCommandEngine.normalize(it.optString("phrase")) == VoiskCommandEngine.normalize(existing.optString("phrase")) }.toMutableList()
                     VoiskCommandEngine.normalize(it.optString("phrase")) == normalized }
                 if (duplicate != null) {
