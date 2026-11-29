@@ -41,8 +41,6 @@ class MatildaDashboard(
     private lateinit var controllerView: TextView
     private lateinit var commandView: TextView
 
-    private lateinit var avatar: MatildaAvatarView
-
     val statusTextView: TextView
         get() = statusView
 
@@ -171,10 +169,19 @@ class MatildaDashboard(
             )
         }
 
-        avatar = MatildaAvatarView(context)
+        val emblem = TextView(context).apply {
+            text = "M"
+            textSize = 112f
+            gravity = Gravity.CENTER
+            setTextColor(silver)
+            typeface = Typeface.create(
+                "sans-serif-thin",
+                Typeface.NORMAL
+            )
+        }
 
         stage.addView(
-            avatar,
+            emblem,
             FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT,
                 LayoutParams.MATCH_PARENT
@@ -468,27 +475,6 @@ class MatildaDashboard(
 
     fun updateStatus(value: String) {
         statusView.text = value
-
-        val lower = value.lowercase()
-
-        val state = when {
-            lower.contains("слуш") ->
-                MatildaAvatarState.LISTENING
-
-            lower.contains("дума") ||
-            lower.contains("обработ") ->
-                MatildaAvatarState.THINKING
-
-            lower.contains("отвеч") ||
-            lower.contains("говор") ||
-            lower.contains("произнос") ->
-                MatildaAvatarState.SPEAKING
-
-            else ->
-                MatildaAvatarState.IDLE
-        }
-
-        avatar.setState(state)
     }
 
     fun updateResult(value: String) {
@@ -513,19 +499,6 @@ class MatildaDashboard(
             accent,
             100
         )
-
-        if (listening) {
-            avatar.setState(MatildaAvatarState.LISTENING)
-        } else if (avatar.getState() == MatildaAvatarState.LISTENING) {
-            avatar.setState(MatildaAvatarState.IDLE)
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        if (::avatar.isInitialized) {
-            avatar.stopAnimation()
-        }
-        super.onDetachedFromWindow()
     }
 
     private fun dp(value: Int): Int {
