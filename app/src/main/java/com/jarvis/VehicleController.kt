@@ -1,3 +1,4 @@
+
 package com.jarvis.belgee
 
 data class VehicleCommand(
@@ -84,6 +85,10 @@ data class VehicleCommandResult(
 interface VehicleController {
 
     val controllerId: String
+
+    fun cancelPending() {
+        // По умолчанию контроллер не имеет отложенных команд.
+    }
 
     fun canHandle(command: VehicleCommand): Boolean
 
