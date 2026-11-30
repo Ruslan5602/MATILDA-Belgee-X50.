@@ -1171,7 +1171,12 @@ class MainActivity : Activity(), RecognitionListener {
                     item.phrase.split(',').map { it.trim() }.filter { it.isNotBlank() }
                         .any { VoiskCommandEngine.normalize(it) == normalized }
                 }
-                if (preset != null) executePreset(preset) else {
+                if (preset != null) {
+                    executePreset(preset)
+                    // Preset execution reports progress in the dashboard and does not
+                    // call TTS. Release the recognition gate so the next phrase is heard.
+                    handlingResult = false
+                } else {
                     setResult("Команда не найдена: $phrase")
                     speak("Команда не найдена")
                 }
@@ -1192,6 +1197,8 @@ class MainActivity : Activity(), RecognitionListener {
         val query = normalized.removePrefix(prefix).trim()
         if (prefix == "покажи контакты" || prefix == "найди контакт" && query.isBlank() || query.isBlank()) {
             showContacts()
+            // Opening a list has no spoken response, so unlock the Vosk result gate.
+            handlingResult = false
             return true
         }
         when (val found = contacts.find(query)) {
