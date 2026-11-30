@@ -73,16 +73,40 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        voisk = VoiskCommandEngine(this)
-        synonymIndex = VoiskSynonymIndex(this)
-        controller = LunarisVehicleController(this)
         lastRecognizedText = getSharedPreferences("matilda_voice_settings", MODE_PRIVATE).getString("last_recognized_text", "").orEmpty()
         initTts()
+
+        // Показываем интерфейс сразу. Большой JSON-словарь VOISK (около 4,5 МБ)
+        // нельзя разбирать в главном потоке: на планшетах это выглядит как чёрный экран.
         buildDashboard()
-        restoreModel()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
-        }
+        listenButton.isEnabled = false
+        setStatus("ЗАГРУЖАЮ СЛОВАРЬ VOISK…")
+
+        Thread {
+            try {
+                val loadedVoisk = VoiskCommandEngine(this)
+                val loadedSynonyms = VoiskSynonymIndex(this)
+                val loadedController = LunarisVehicleController(this)
+                runOnUiThread {
+                    voisk = loadedVoisk
+                    synonymIndex = loadedSynonyms
+                    controller = loadedController
+                    listenButton.isEnabled = true
+                    setStatus("VOISK ГОТОВ • ${voisk.uniquePhrases} ФРАЗ")
+                    restoreModel()
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    listenButton.isEnabled = false
+                    setStatus("ОШИБКА ЗАГРУЗКИ VOISK")
+                    setResult(e.message ?: e.javaClass.simpleName)
+                    Toast.makeText(this, "Не удалось загрузить словарь VOISK: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun initTts() {
@@ -656,15 +680,28 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun loadModel(dir: File) {
-        try {
-            stopRecognition()
-            model?.close()
-            model = Model(dir.absolutePath)
-            setStatus("VOSK ГОТОВ • ${voisk.uniquePhrases} УНИКАЛЬНЫХ ФРАЗ")
-            setResult("Модель речи загружена. Можно начинать распознавание.")
-        } catch (e: Exception) {
-            setStatus("ОШИБКА ЗАГРУЗКИ VOSK: ${e.message}")
-        }
+        stopRecognition()
+        setStatus("ЗАГРУЖАЮ МОДЕЛЬ VOSK…")
+        Thread {
+            var loaded: Model? = null
+            var failure: Exception? = null
+            try {
+                loaded = Model(dir.absolutePath)
+            } catch (e: Exception) {
+                failure = e
+            }
+            runOnUiThread {
+                if (loaded != null) {
+                    try { model?.close() } catch (_: Exception) {}
+                    model = loaded
+                    setStatus("VOSK ГОТОВ • ${voisk.uniquePhrases} УНИКАЛЬНЫХ ФРАЗ")
+                    setResult("Модель речи загружена. Можно начинать распознавание.")
+                } else {
+                    setStatus("ОШИБКА ЗАГРУЗКИ VOSK: ${failure?.message}")
+                    setResult("Не удалось открыть модель речи.")
+                }
+            }
+        }.start()
     }
 
     private fun startRecognition() {
