@@ -105,10 +105,15 @@ class MainActivity : Activity(), RecognitionListener {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
+                    // Ошибка загрузки словаря не должна блокировать весь интерфейс.
+                    // Оставляем доступными настройки, диагностику, Алису и экраны автомобиля.
+                    // Команды автомобиля сами проверяют готовность VOISK/Lunaris перед отправкой.
+                    startupButtons.forEach { it.isEnabled = true }
                     listenButton.isEnabled = false
-                    setStatus("ОШИБКА ЗАГРУЗКИ VOISK")
-                    setResult(e.message ?: e.javaClass.simpleName)
-                    Toast.makeText(this, "Не удалось загрузить словарь VOISK: ${e.message}", Toast.LENGTH_LONG).show()
+                    setStatus("VOISK НЕ ЗАГРУЖЕН • ДОСТУПЕН РЕЖИМ ДИАГНОСТИКИ")
+                    setResult("Ошибка загрузки VOISK: ${e.message ?: e.javaClass.simpleName}. Голосовое и автомобильное управление отключено до устранения ошибки.")
+                    android.util.Log.e("MatildaStartup", "VOISK initialization failed", e)
+                    Toast.makeText(this, "VOISK не загрузился. Настройки и диагностика доступны; автомобильные команды заблокированы.", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
