@@ -66,6 +66,7 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var transcriptView: TextView
     private lateinit var resultView: TextView
     private lateinit var listenButton: Button
+    private val startupButtons = mutableListOf<Button>()
     private var listening = false
     @Volatile private var handlingResult = false
     private var activePresetHandler: Handler? = null
@@ -79,6 +80,7 @@ class MainActivity : Activity(), RecognitionListener {
         // Показываем интерфейс сразу. Большой JSON-словарь VOISK (около 4,5 МБ)
         // нельзя разбирать в главном потоке: на планшетах это выглядит как чёрный экран.
         buildDashboard()
+        startupButtons.forEach { it.isEnabled = false }
         listenButton.isEnabled = false
         setStatus("ЗАГРУЖАЮ СЛОВАРЬ VOISK…")
 
@@ -91,6 +93,7 @@ class MainActivity : Activity(), RecognitionListener {
                     voisk = loadedVoisk
                     synonymIndex = loadedSynonyms
                     controller = loadedController
+                    startupButtons.forEach { it.isEnabled = true }
                     listenButton.isEnabled = true
                     setStatus("VOISK ГОТОВ • ${voisk.uniquePhrases} ФРАЗ")
                     restoreModel()
@@ -148,6 +151,7 @@ class MainActivity : Activity(), RecognitionListener {
             setPadding(2, 3, 2, 3)
         }
         fun actionButton(value: String, primary: Boolean = false, action: () -> Unit) = button(value, action).apply {
+            startupButtons.add(this)
             textSize = 11f
             minHeight = 48
             setTextColor(if (primary) Color.rgb(7, 22, 27) else white)
