@@ -327,7 +327,20 @@ class MainActivity : Activity(), RecognitionListener {
     private fun button(label: String, action: () -> Unit) = Button(this).apply {
         text = label; textSize = 12f; setTextColor(Color.rgb(235, 237, 236))
         setBackgroundColor(Color.rgb(38, 42, 44)); isAllCaps = false
-        setOnClickListener { action() }
+        setOnClickListener {
+            try {
+                action()
+            } catch (error: Throwable) {
+                android.util.Log.e("MatildaButton", "Button action failed: $label", error)
+                val details = error.message ?: error.javaClass.simpleName
+                setResult("Ошибка кнопки «$label»: $details")
+                Toast.makeText(
+                    this@MainActivity,
+                    "Ошибка кнопки «$label»: $details",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
     private fun setStatus(message: String) {
         runOnUiThread {
