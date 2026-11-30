@@ -124,20 +124,20 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun buildDashboard() {
-        val bg = Color.rgb(16, 18, 19)
-        val panel = Color.rgb(27, 30, 32)
-        val panelRaised = Color.rgb(33, 36, 38)
-        val silver = Color.rgb(190, 195, 196)
-        val muted = Color.rgb(133, 140, 142)
-        val white = Color.rgb(239, 240, 238)
-        val line = Color.rgb(55, 60, 62)
+        val bg = Color.rgb(9, 13, 18)
+        val cardColor = Color.rgb(17, 24, 31)
+        val raised = Color.rgb(23, 32, 41)
+        val white = Color.rgb(235, 243, 247)
+        val muted = Color.rgb(121, 145, 159)
+        val cyan = Color.rgb(66, 205, 218)
+        val line = Color.rgb(37, 58, 68)
 
-        fun card(color: Int = panel) = LinearLayout(this).apply {
+        fun card(color: Int = cardColor) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 15, 18, 15)
+            setPadding(18, 14, 18, 14)
             background = GradientDrawable().apply {
                 setColor(color)
-                cornerRadius = 16f
+                cornerRadius = 20f
                 setStroke(1, line)
             }
         }
@@ -145,47 +145,58 @@ class MainActivity : Activity(), RecognitionListener {
             value, size, color, Gravity.START
         ).apply {
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(3, 4, 3, 4)
+            setPadding(2, 3, 2, 3)
         }
         fun actionButton(value: String, primary: Boolean = false, action: () -> Unit) = button(value, action).apply {
-            textSize = 12f
+            textSize = 11f
             minHeight = 48
+            setTextColor(if (primary) Color.rgb(7, 22, 27) else white)
             background = GradientDrawable().apply {
-                setColor(if (primary) Color.rgb(70, 76, 79) else Color.rgb(38, 42, 44))
-                cornerRadius = 10f
-                setStroke(1, if (primary) Color.rgb(130, 137, 139) else Color.rgb(62, 68, 70))
+                setColor(if (primary) cyan else Color.rgb(25, 39, 49))
+                cornerRadius = 12f
+                setStroke(1, if (primary) cyan else line)
             }
             setPadding(8, 4, 8, 4)
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 12, 20, 12)
+            setPadding(22, 10, 22, 10)
             setBackgroundColor(bg)
         }
 
-        // Factory-style header: brand, vehicle and one quiet system indicator.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(4, 0, 4, 8)
         }
-        val identity = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        identity.addView(label("МАТИЛЬДА", 22f, white, true))
-        identity.addView(label("ИНТЕЛЛЕКТУАЛЬНАЯ СИСТЕМА BELGEE X50", 9f, muted))
-        header.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-        val vehicleName = label("X50  |  PRESTIGE", 11f, silver, true).apply {
+        val mark = TextView(this).apply {
+            text = "M"
+            textSize = 27f
             gravity = Gravity.CENTER
-            setPadding(12, 8, 12, 8)
+            setTextColor(cyan)
+            typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
             background = GradientDrawable().apply {
-                setColor(Color.rgb(31, 35, 37)); cornerRadius = 8f
+                setColor(Color.rgb(17, 37, 45)); cornerRadius = 13f
                 setStroke(1, line)
             }
         }
-        header.addView(vehicleName, LinearLayout.LayoutParams(-2, 38).apply { rightMargin = 16 })
-        statusView = text("●  СИСТЕМА ЗАПУСКАЕТСЯ", 10f, Color.rgb(169, 183, 174), Gravity.END)
+        header.addView(mark, LinearLayout.LayoutParams(44, 44).apply { rightMargin = 12 })
+        val identity = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        identity.addView(label("МАТИЛЬДА", 21f, white, true))
+        identity.addView(label("ГОЛОСОВОЙ ИНТЕРФЕЙС BELGEE X50", 9f, muted))
+        header.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
+        val vehicle = label("BELGEE  X50", 11f, white, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(16, 9, 16, 9)
+            background = GradientDrawable().apply {
+                setColor(raised); cornerRadius = 10f; setStroke(1, line)
+            }
+        }
+        header.addView(vehicle, LinearLayout.LayoutParams(-2, 38).apply { rightMargin = 18 })
+        statusView = label("●  ЗАПУСК СИСТЕМЫ", 10f, cyan, true).apply { gravity = Gravity.END }
         header.addView(statusView)
-        root.addView(header, LinearLayout.LayoutParams(-1, -2))
+        root.addView(header, LinearLayout.LayoutParams(-1, 50))
         root.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1))
 
         val body = LinearLayout(this).apply {
@@ -194,68 +205,67 @@ class MainActivity : Activity(), RecognitionListener {
             setPadding(0, 12, 0, 10)
         }
 
-        // Left column: direct access to vehicle systems, no nested menu maze.
-        val controls = card()
-        controls.addView(label("АВТОМОБИЛЬ", 10f, muted, true))
-        controls.addView(label("Управление системами", 17f, white, true))
-        controls.addView(label("Основные функции Belgee X50", 10f, muted))
+        // Левый блок: автомобильные функции сгруппированы по смыслу.
+        val vehicleCard = card()
+        vehicleCard.addView(label("АВТОМОБИЛЬ", 10f, cyan, true))
+        vehicleCard.addView(label("Быстрое управление", 18f, white, true))
+        vehicleCard.addView(label("Системы Belgee X50", 10f, muted))
         val climateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        climateRow.addView(actionButton("КЛИМАТ", true) { showClimateMenu() }, weighted())
-        climateRow.addView(actionButton("ОБОГРЕВЫ") { showClimateMenu() }, weighted())
-        controls.addView(climateRow)
-        val bodyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bodyRow.addView(actionButton("ОКНА") { showVehicleMenu() }, weighted())
-        bodyRow.addView(actionButton("ЛЮК И ШТОРКА") { showVehicleMenu() }, weighted())
-        controls.addView(bodyRow)
-        controls.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = 9; bottomMargin = 8 })
-        controls.addView(label("БЫСТРЫЙ ДОСТУП", 10f, muted, true))
-        controls.addView(actionButton("СЦЕНАРИИ VOISK") { showPresetManager() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 5 })
-        controls.addView(actionButton("НАСТРОЙКИ ГОЛОСА") { showVoiceSettings() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
-        controls.addView(actionButton("ДИАГНОСТИКА СИСТЕМЫ") { showDiagnostics() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
-        body.addView(controls, LinearLayout.LayoutParams(0, -1, 1.06f).apply { rightMargin = 10 })
+        climateRow.addView(actionButton("КЛИМАТ", true) { showClimateMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { rightMargin = 5 })
+        climateRow.addView(actionButton("ОБОГРЕВЫ") { showClimateMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { leftMargin = 5 })
+        vehicleCard.addView(climateRow, LinearLayout.LayoutParams(-1, 52).apply { topMargin = 12 })
+        val openingsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        openingsRow.addView(actionButton("ОКНА") { showVehicleMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { rightMargin = 5 })
+        openingsRow.addView(actionButton("ЛЮК И ШТОРКА") { showVehicleMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { leftMargin = 5 })
+        vehicleCard.addView(openingsRow, LinearLayout.LayoutParams(-1, 52).apply { topMargin = 8 })
+        vehicleCard.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = 13; bottomMargin = 10 })
+        vehicleCard.addView(label("ИНСТРУМЕНТЫ", 10f, muted, true))
+        vehicleCard.addView(actionButton("СЦЕНАРИИ VOISK") { showPresetManager() }, LinearLayout.LayoutParams(-1, 46).apply { topMargin = 7 })
+        vehicleCard.addView(actionButton("ДИАГНОСТИКА") { showDiagnostics() }, LinearLayout.LayoutParams(-1, 46).apply { topMargin = 7 })
+        body.addView(vehicleCard, LinearLayout.LayoutParams(0, -1, 1.02f).apply { rightMargin = 10 })
 
-        // Center column: understated metal identity instead of a sci-fi avatar.
-        val center = card(Color.rgb(22, 25, 26)).apply {
+        // Центральная зона: фирменный знак и главный голосовой сценарий.
+        val core = card(Color.rgb(13, 22, 29)).apply {
             gravity = Gravity.CENTER
-            setPadding(10, 10, 10, 10)
+            setPadding(12, 10, 12, 10)
         }
-        center.addView(label("ВАШ ГОЛОСОВОЙ ПОМОЩНИК", 10f, muted, true).apply { gravity = Gravity.CENTER })
-        center.addView(MatildaAvatarView(this), LinearLayout.LayoutParams(-1, 0, 1f))
-        center.addView(label("МАТИЛЬДА", 18f, silver, true).apply { gravity = Gravity.CENTER })
-        center.addView(label("Всегда готова помочь в дороге", 10f, muted).apply { gravity = Gravity.CENTER })
-        body.addView(center, LinearLayout.LayoutParams(0, -1, 0.88f).apply { rightMargin = 10 })
+        core.addView(label("ПЕРСОНАЛЬНЫЙ АВТОМОБИЛЬНЫЙ АССИСТЕНТ", 9f, muted, true).apply { gravity = Gravity.CENTER })
+        core.addView(MatildaAvatarView(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        core.addView(label("МАТИЛЬДА", 22f, white, true).apply { gravity = Gravity.CENTER })
+        core.addView(label("Готова выполнить голосовую команду", 10f, muted).apply { gravity = Gravity.CENTER })
+        body.addView(core, LinearLayout.LayoutParams(0, -1, 0.96f).apply { leftMargin = 2; rightMargin = 10 })
 
-        // Right column: readable recognition and execution feedback.
-        val voice = card(panelRaised)
-        voice.addView(label("ГОЛОСОВОЕ УПРАВЛЕНИЕ", 10f, muted, true))
-        voice.addView(label("Слушаю вас", 24f, white, true))
-        transcriptView = label("Скажите команду или нажмите кнопку ниже", 14f, Color.rgb(211, 214, 213))
-        transcriptView.minHeight = 82
+        // Правая зона: микрофон, распознанная речь и понятный ответ.
+        val voice = card(raised)
+        voice.addView(label("ГОЛОСОВОЕ УПРАВЛЕНИЕ", 10f, cyan, true))
+        voice.addView(label("Слушаю вас", 23f, white, true).apply { setPadding(2, 5, 2, 7) })
+        transcriptView = label("Нажмите «НАЧАТЬ СЛУШАТЬ» и произнесите команду", 13f, Color.rgb(205, 219, 226))
+        transcriptView.minHeight = 66
         voice.addView(transcriptView)
-        voice.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = 5; bottomMargin = 8 })
-        voice.addView(label("ОТВЕТ СИСТЕМЫ", 10f, muted, true))
-        resultView = label("Голосовая система готовится к работе", 12f, Color.rgb(190, 196, 196))
-        resultView.minHeight = 66
+        voice.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = 6; bottomMargin = 8 })
+        voice.addView(label("ОТВЕТ МАТИЛЬДЫ", 9f, muted, true))
+        resultView = label("Голосовая система загружается", 12f, white)
+        resultView.minHeight = 55
         voice.addView(resultView)
         listenButton = actionButton("НАЧАТЬ СЛУШАТЬ", true) { startRecognition() }
         voice.addView(listenButton, LinearLayout.LayoutParams(-1, 54).apply { topMargin = 8 })
-        voice.addView(actionButton("ОСТАНОВИТЬ ПРОСЛУШИВАНИЕ") { stopRecognition() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
-        voice.addView(actionButton("ЯНДЕКС / АЛИСА") { showAliceInfo() }, LinearLayout.LayoutParams(-1, 48).apply { topMargin = 6 })
-        body.addView(voice, LinearLayout.LayoutParams(0, -1, 1.06f))
+        voice.addView(actionButton("ОСТАНОВИТЬ") { stopRecognition() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
+        voice.addView(actionButton("АЛИСА / ЯНДЕКС") { showAliceInfo() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
+        voice.addView(actionButton("НАСТРОЙКИ ГОЛОСА") { showVoiceSettings() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
+        body.addView(voice, LinearLayout.LayoutParams(0, -1, 1.02f).apply { leftMargin = 2 })
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Persistent OEM-style bottom navigation.
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 0)
+            setPadding(0, 6, 0, 0)
         }
-        val navParams = { LinearLayout.LayoutParams(0, 50, 1f).apply { setMargins(4, 0, 4, 0) } }
+        val navParams = { LinearLayout.LayoutParams(0, 46, 1f).apply { setMargins(4, 0, 4, 0) } }
         nav.addView(actionButton("ГЛАВНАЯ", true) { setResult("Главный экран Матильды") }, navParams())
         nav.addView(actionButton("АВТОМОБИЛЬ") { showVehicleMenu() }, navParams())
         nav.addView(actionButton("АЛИСА") { showAliceInfo() }, navParams())
         nav.addView(actionButton("НАСТРОЙКИ") { showSettingsMenu() }, navParams())
-        root.addView(nav, LinearLayout.LayoutParams(-1, 58))
+        root.addView(nav, LinearLayout.LayoutParams(-1, 52))
         setContentView(root)
     }
 
