@@ -3,11 +3,13 @@ package com.jarvis.belgee
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Build
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaPlayer
@@ -254,7 +256,7 @@ class MainActivity : Activity(), RecognitionListener {
         listenButton = actionButton("НАЧАТЬ СЛУШАТЬ", true) { startRecognition() }
         voice.addView(listenButton, LinearLayout.LayoutParams(-1, 54).apply { topMargin = 8 })
         voice.addView(actionButton("ОСТАНОВИТЬ") { stopRecognition() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
-        voice.addView(actionButton("АЛИСА / ЯНДЕКС") { showAliceInfo() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
+        voice.addView(actionButton("ЗАПУСТИТЬ АЛИСУ") { launchAlice() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
         voice.addView(actionButton("НАСТРОЙКИ ГОЛОСА") { showVoiceSettings() }, LinearLayout.LayoutParams(-1, 44).apply { topMargin = 6 })
         body.addView(voice, LinearLayout.LayoutParams(0, -1, 1.02f).apply { leftMargin = 2 })
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -267,7 +269,7 @@ class MainActivity : Activity(), RecognitionListener {
         val navParams = { LinearLayout.LayoutParams(0, 46, 1f).apply { setMargins(4, 0, 4, 0) } }
         nav.addView(actionButton("ГЛАВНАЯ", true) { setResult("Главный экран Матильды") }, navParams())
         nav.addView(actionButton("АВТОМОБИЛЬ") { showVehicleMenu() }, navParams())
-        nav.addView(actionButton("АЛИСА") { showAliceInfo() }, navParams())
+        nav.addView(actionButton("АЛИСА") { launchAlice() }, navParams())
         nav.addView(actionButton("НАСТРОЙКИ") { showSettingsMenu() }, navParams())
         root.addView(nav, LinearLayout.LayoutParams(-1, 52))
         setContentView(root)
@@ -294,10 +296,61 @@ class MainActivity : Activity(), RecognitionListener {
             .setNegativeButton("Закрыть", null).show()
     }
 
-    private fun showAliceInfo() {
-        AlertDialog.Builder(this).setTitle("АЛИСА • ИНТЕГРАЦИЯ")
-            .setMessage("Раздел подготовлен под совместимую интеграцию Алисы. На текущем этапе не запускаем и не меняем Groq, Vosk или TTS без отдельного решения. Для интеграции Алисы потребуется проверить доступные на головном устройстве компоненты и разрешённые способы взаимодействия.")
-            .setPositiveButton("Понятно", null).show()
+    private fun launchAlice() {
+        if (listening) stopRecognition()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                val holders = roleManager.getRoleHolders(RoleManager.ROLE_ASSISTANT)
+                if (holders.any { it.startsWith("ru.yandex", ignoreCase = true) }) {
+                    openSystemAssistant()
+                    return
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("АЛИСА • НАЗНАЧЕНИЕ ПОМОЩНИКА")
+                    .setMessage("Чтобы кнопка запускала именно Алису, назначь приложение Яндекса системным голосовым помощником. Android откроет список доступных помощников. Если Алисы в списке нет, потребуется проверить установленный пакет Алисы на головном устройстве.")
+                    .setPositiveButton("Выбрать помощника") { _, _ ->
+                        runCatching {
+                            startActivityForResult(
+                                roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),
+                                REQ_ALICE_ROLE
+                            )
+                        }.onFailure { setResult("Не удалось открыть выбор помощника: ${it.message}") }
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
+                return
+            }
+        }
+
+        val resolved = packageManager.resolveActivity(
+            Intent(Intent.ACTION_ASSIST),
+            PackageManager.MATCH_DEFAULT_ONLY
+        )
+        val packageName = resolved?.activityInfo?.packageName.orEmpty()
+        if (packageName.startsWith("ru.yandex", ignoreCase = true)) {
+            openSystemAssistant()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("АЛИСА НЕ НАЗНАЧЕНА")
+                .setMessage("На устройстве не удалось подтвердить, что системным помощником назначена Алиса. Открой настройки голосового ввода Android и выбери помощника Яндекса. Матильда и офлайн-команды VOISK продолжат работать независимо.")
+                .setPositiveButton("Настройки голосового ввода") { _, _ ->
+                    runCatching { startActivity(Intent("android.settings.VOICE_INPUT_SETTINGS")) }
+                        .onFailure { setResult("Настройки голосового ввода недоступны: ${it.message}") }
+                }
+                .setNegativeButton("Закрыть", null)
+                .show()
+        }
+    }
+
+    private fun openSystemAssistant() {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_ASSIST))
+            setResult("Передала управление системному помощнику Яндекса. Для возврата нажми «Назад».")
+        }.onFailure {
+            setResult("Не удалось запустить Алису: ${it.message ?: it.javaClass.simpleName}")
+        }
     }
 
     private fun showSettingsMenu() {
@@ -652,6 +705,17 @@ class MainActivity : Activity(), RecognitionListener {
     @Deprecated("Legacy document picker callback retained for minSdk compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ALICE_ROLE) {
+            val holders = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                getSystemService(RoleManager::class.java)?.getRoleHolders(RoleManager.ROLE_ASSISTANT).orEmpty()
+            } else emptyList()
+            if (holders.any { it.startsWith("ru.yandex", ignoreCase = true) }) {
+                openSystemAssistant()
+            } else {
+                setResult("Алиса не была назначена системным помощником. Матильда продолжает работать автономно.")
+            }
+            return
+        }
         if (resultCode != RESULT_OK || data?.data == null) return
         if (requestCode == REQ_SETTINGS_EXPORT) {
             runCatching {
@@ -1406,6 +1470,7 @@ private fun editSynonym(existing: JSONObject?, refresh: () -> Unit) {
         private const val REQ_SETTINGS_EXPORT = 703
         private const val REQ_SETTINGS_IMPORT = 704
         private const val REQ_CONTACTS = 705
+        private const val REQ_ALICE_ROLE = 706
         private const val MAX_MODEL_BYTES = 500L * 1024L * 1024L
         private const val MAX_UTTERANCE_BYTES = 640_000 // 20 seconds of mono 16 kHz PCM16
     }
