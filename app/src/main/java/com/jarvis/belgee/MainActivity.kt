@@ -302,11 +302,6 @@ class MainActivity : Activity(), RecognitionListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = getSystemService(RoleManager::class.java)
             if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-                val holders = roleManager.getRoleHolders(RoleManager.ROLE_ASSISTANT)
-                if (holders.any { it.startsWith("ru.yandex", ignoreCase = true) }) {
-                    openSystemAssistant()
-                    return
-                }
                 AlertDialog.Builder(this)
                     .setTitle("АЛИСА • НАЗНАЧЕНИЕ ПОМОЩНИКА")
                     .setMessage("Чтобы кнопка запускала именно Алису, назначь приложение Яндекса системным голосовым помощником. Android откроет список доступных помощников. Если Алисы в списке нет, потребуется проверить установленный пакет Алисы на головном устройстве.")
@@ -706,13 +701,10 @@ class MainActivity : Activity(), RecognitionListener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_ALICE_ROLE) {
-            val holders = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                getSystemService(RoleManager::class.java)?.getRoleHolders(RoleManager.ROLE_ASSISTANT).orEmpty()
-            } else emptyList()
-            if (holders.any { it.startsWith("ru.yandex", ignoreCase = true) }) {
+            if (resultCode == RESULT_OK) {
                 openSystemAssistant()
             } else {
-                setResult("Алиса не была назначена системным помощником. Матильда продолжает работать автономно.")
+                setResult("Выбор помощника отменён. Матильда продолжает работать автономно.")
             }
             return
         }
