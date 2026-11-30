@@ -76,6 +76,7 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         lastRecognizedText = getSharedPreferences("matilda_voice_settings", MODE_PRIVATE).getString("last_recognized_text", "").orEmpty()
         initTts()
 
@@ -186,7 +187,7 @@ class MainActivity : Activity(), RecognitionListener {
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("MATILDA", 23f, white, true))
-        brand.addView(label("PERSONAL CAR AI  /  BELGEE X50", 9f, muted, true))
+        brand.addView(label("АВТОМОБИЛЬНЫЙ ИИ-АССИСТЕНТ  /  BELGEE X50", 9f, muted, true))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         val carTag = label("BELGEE  X50", 12f, cyan, true).apply {
             gravity = Gravity.CENTER
@@ -209,7 +210,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         // Левая панель: управление автомобилем без перегруженного списка.
         val left = surface()
-        left.addView(label("01  /  VEHICLE", 10f, cyan, true))
+        left.addView(label("01  /  АВТОМОБИЛЬ", 10f, cyan, true))
         left.addView(label("Автомобиль", 20f, white, true))
         left.addView(label("Быстрый доступ к системам", 10f, muted))
         left.addView(divider(), LinearLayout.LayoutParams(-1, 1).apply { topMargin = 12; bottomMargin = 12 })
@@ -235,7 +236,7 @@ class MainActivity : Activity(), RecognitionListener {
                 intArrayOf(Color.rgb(10, 34, 46), Color.rgb(8, 16, 27), Color.rgb(22, 20, 48))
             ).apply { cornerRadius = 26f; setStroke(1, Color.rgb(49, 111, 128)) }
         }
-        hero.addView(label("YOUR INTELLIGENT DRIVING COMPANION", 9f, cyan, true).apply { gravity = Gravity.CENTER })
+        hero.addView(label("ВАШ ГОЛОСОВОЙ ПОМОЩНИК", 9f, cyan, true).apply { gravity = Gravity.CENTER })
         hero.addView(MatildaAvatarView(this), LinearLayout.LayoutParams(-1, 0, 1f))
         hero.addView(label("МАТИЛЬДА", 25f, white, true).apply { gravity = Gravity.CENTER })
         hero.addView(label("Всегда на связи. Управление голосом.", 10f, muted).apply { gravity = Gravity.CENTER })
@@ -251,7 +252,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         // Правая панель: голосовой диалог и быстрые действия.
         val right = surface(panel2)
-        right.addView(label("02  /  VOICE INTERFACE", 10f, violet, true))
+        right.addView(label("02  /  ГОЛОСОВОЙ ЦЕНТР", 10f, violet, true))
         right.addView(label("Голосовой центр", 20f, white, true))
         right.addView(label("Командуй. Матильда выполнит.", 10f, muted))
         right.addView(divider(), LinearLayout.LayoutParams(-1, 1).apply { topMargin = 12; bottomMargin = 12 })
