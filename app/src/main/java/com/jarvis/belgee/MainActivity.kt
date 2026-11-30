@@ -218,7 +218,7 @@ class MainActivity : Activity(), RecognitionListener {
         vehicleCard.addView(label("Системы Belgee X50", 10f, muted))
         val climateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         climateRow.addView(actionButton("КЛИМАТ", true) { showClimateMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { rightMargin = 5 })
-        climateRow.addView(actionButton("ОБОГРЕВЫ") { showClimateMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { leftMargin = 5 })
+        climateRow.addView(actionButton("ОБОГРЕВЫ") { showHeatersMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { leftMargin = 5 })
         vehicleCard.addView(climateRow, LinearLayout.LayoutParams(-1, 52).apply { topMargin = 12 })
         val openingsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         openingsRow.addView(actionButton("ОКНА") { showVehicleMenu() }, LinearLayout.LayoutParams(0, 52, 1f).apply { rightMargin = 5 })
@@ -276,24 +276,134 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun showVehicleMenu() {
-        val items = arrayOf("Проверить распознавание автомобильной команды", "Климат и обогревы", "Окна, люк и шторка", "Пресеты и сценарии VOISK", "Отменить выполняемый сценарий", "Диагностика автомобильного адаптера")
-        AlertDialog.Builder(this).setTitle("АВТОМОБИЛЬ • BELGEE X50").setItems(items) { _, which ->
-            when (which) {
-                0 -> testCommand()
-                1 -> showClimateMenu()
-                2 -> setResult("Управление окнами, люком и шторкой доступно голосовыми командами через VOISK. Физическое выполнение требует проверки на ГУ с Lunaris.")
-                3 -> showPresetManager()
-                4 -> cancelPresetExecution()
-                5 -> showDiagnostics()
+        val entries = listOf(
+            "Все окна открыть полностью" to 491,
+            "Все окна закрыть" to 492,
+            "Люк закрыть" to 12,
+            "Люк: режим проветривания" to 21,
+            "Люк открыть" to 11,
+            "Шторку закрыть" to 102,
+            "Шторку открыть" to 101,
+            "Левое переднее окно: закрыть" to 500,
+            "Левое переднее окно: 25%" to 525,
+            "Левое переднее окно: 50%" to 550,
+            "Левое переднее окно: открыть" to 599,
+            "Правое переднее окно: закрыть" to 600,
+            "Правое переднее окно: 25%" to 625,
+            "Правое переднее окно: 50%" to 650,
+            "Правое переднее окно: открыть" to 699,
+            "Левое заднее окно: закрыть" to 700,
+            "Левое заднее окно: 25%" to 725,
+            "Левое заднее окно: 50%" to 750,
+            "Левое заднее окно: открыть" to 799,
+            "Правое заднее окно: закрыть" to 800,
+            "Правое заднее окно: 25%" to 825,
+            "Правое заднее окно: 50%" to 850,
+            "Правое заднее окно: открыть" to 899
+        )
+        AlertDialog.Builder(this)
+            .setTitle("ОКНА • ЛЮК • ШТОРКА")
+            .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
+                executeVehicleCode(entries[which].second)
             }
-        }.setNegativeButton("Закрыть", null).show()
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun showClimateMenu() {
-        AlertDialog.Builder(this).setTitle("КЛИМАТ И ОБОГРЕВЫ")
-            .setMessage("Подключённые маршруты VOISK/Lunaris: климат, AUTO, рециркуляция, A/C, MAX, температура, вентилятор, направление обдува, подогревы сидений и руля, форсунки, зоны стеклоочистителей, заднее и лобовое стекло.\n\nКоманды выполняются голосом. Отправка сигнала Lunaris сама по себе не подтверждает физическое действие.")
-            .setPositiveButton("Проверить словарь") { _, _ -> testCommand() }
-            .setNegativeButton("Закрыть", null).show()
+        val entries = listOf(
+            "Климат включить" to 115,
+            "Климат выключить" to 113,
+            "AUTO включить" to 125,
+            "Рециркуляция включить" to 135,
+            "Рециркуляция выключить" to 133,
+            "A/C включить" to 295,
+            "A/C выключить" to 293,
+            "MAX включить" to 305,
+            "MAX выключить" to 303,
+            "Обдув лобового стекла включить" to 145,
+            "Обдув лобового стекла выключить" to 143,
+            "Вентилятор: уровень 1" to 215,
+            "Вентилятор: уровень 2" to 225,
+            "Вентилятор: уровень 3" to 235,
+            "Вентилятор: уровень 4" to 245,
+            "Вентилятор: уровень 5" to 255,
+            "Вентилятор: уровень 6" to 265,
+            "Вентилятор: уровень 7" to 275,
+            "Вентилятор: уровень 8" to 285,
+            "Температура 17 °C" to 917,
+            "Температура 20 °C" to 920,
+            "Температура 23 °C" to 923,
+            "Температура 26 °C" to 926,
+            "Температура 29 °C" to 929,
+            "Температура 32 °C" to 932
+        )
+        AlertDialog.Builder(this)
+            .setTitle("КЛИМАТ • РЕАЛЬНЫЕ КОМАНДЫ VOISK")
+            .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
+                executeVehicleCode(entries[which].second)
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showHeatersMenu() {
+        val entries = listOf(
+            "Подогрев руля включить" to 35,
+            "Подогрев руля выключить" to 33,
+            "Подогрев форсунок включить" to 45,
+            "Подогрев форсунок выключить" to 43,
+            "Обогрев лобового стекла включить" to 55,
+            "Обогрев лобового стекла выключить" to 53,
+            "Обогрев заднего стекла включить" to 65,
+            "Обогрев заднего стекла выключить" to 63,
+            "Сиденье водителя: выключить" to 380,
+            "Сиденье водителя: уровень 1" to 381,
+            "Сиденье водителя: уровень 2" to 382,
+            "Сиденье водителя: уровень 3" to 383,
+            "Сиденье пассажира: выключить" to 390,
+            "Сиденье пассажира: уровень 1" to 391,
+            "Сиденье пассажира: уровень 2" to 392,
+            "Сиденье пассажира: уровень 3" to 393
+        )
+        AlertDialog.Builder(this)
+            .setTitle("ОБОГРЕВЫ • РЕАЛЬНЫЕ КОМАНДЫ VOISK")
+            .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
+                executeVehicleCode(entries[which].second)
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun executeVehicleCode(code: Int) {
+        if (!::voisk.isInitialized || !::controller.isInitialized) {
+            setResult("Автомобильный модуль ещё загружается. Команда не отправлена.")
+            return
+        }
+        val match = voisk.commandForCode(code)
+        if (match == null) {
+            setResult("Код VOISK $code отсутствует в загруженном словаре. Сигнал не отправлен.")
+            return
+        }
+        val command = VehicleCommand(
+            match.phrase, match.normalized, match.category,
+            match.code, match.action, match.actionCodes
+        )
+        val result = controller.execute(command)
+        when (result.status) {
+            VehicleCommandStatus.SENT -> {
+                setResult("${match.action}\n${result.description}")
+                speak("Команда передана")
+            }
+            VehicleCommandStatus.UNSUPPORTED -> {
+                setResult("${match.action}\nНе поддерживается адаптером: ${result.description}")
+                speak("Эта функция не подключена")
+            }
+            else -> {
+                setResult("Команда не выполнена: ${result.description}")
+                speak("Не удалось передать команду")
+            }
+        }
     }
 
     private fun launchAlice() {
