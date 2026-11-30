@@ -329,8 +329,18 @@ class MainActivity : Activity(), RecognitionListener {
         setBackgroundColor(Color.rgb(38, 42, 44)); isAllCaps = false
         setOnClickListener { action() }
     }
-    private fun setStatus(message: String) { runOnUiThread { statusView.text = message } }
-    private fun setResult(message: String) { runOnUiThread { resultView.text = message } }
+    private fun setStatus(message: String) {
+        runOnUiThread {
+            // TTS initialization is asynchronous and may complete before the dashboard exists.
+            if (::statusView.isInitialized) statusView.text = message
+        }
+    }
+
+    private fun setResult(message: String) {
+        runOnUiThread {
+            if (::resultView.isInitialized) resultView.text = message
+        }
+    }
 
         private fun showPresetManager() {
         val presets = presetStore.all()
